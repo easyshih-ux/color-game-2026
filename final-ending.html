@@ -34,11 +34,33 @@
       background: #070b1d;
     }
 
+    .return-button {
+      position: fixed;
+      right: clamp(14px, 3vw, 40px);
+      bottom: clamp(14px, 4vh, 36px);
+      border: 1px solid rgba(255, 255, 255, 0.55);
+      border-radius: 999px;
+      padding: 10px 18px;
+      background: rgba(7, 11, 29, 0.72);
+      color: #fff;
+      font-size: 16px;
+      font-weight: 800;
+      text-decoration: none;
+      opacity: 0.8;
+    }
+
+    .return-button:hover,
+    .return-button:focus-visible {
+      opacity: 1;
+      outline: 2px solid #fbbf24;
+      outline-offset: 2px;
+    }
   </style>
 </head>
 <body>
   <main aria-label="完美破關">
     <img src="色彩學開場影片/完美破關3.png" alt="完美破關">
+    <a class="return-button" href="index.html">回到封印之門</a>
   </main>
   <script src="game-timer.js"></script>
 </body>

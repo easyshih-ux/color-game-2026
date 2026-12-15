@@ -27,6 +27,10 @@
     writeTimer(timer);
   }
 
+  // Phase 3A: the student-side timer badge is no longer shown.
+  const SHOW_TIMER_BADGE = false;
+  if (!SHOW_TIMER_BADGE) return;
+
   const badge = document.createElement("div");
   badge.id = "gameTimerBadge";
   badge.setAttribute("role", "timer");

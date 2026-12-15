@@ -29,11 +29,21 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Prepare site builder
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Create fast-loading WebP images
         run: |
           python -m pip install --disable-pip-version-check pillow "qrcode[pil]"
           python generate_qr_codes.py
           python optimize_game_images.py
+
+      # Only whitelisted pages and the files they use are published.
+      # Answer sheets, test pages, development records and scripts are left out.
+      - name: Build whitelisted site
+        run: node scripts/build-site.mjs _site
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -41,7 +51,7 @@ jobs:
       - name: Upload optimized game
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
 
       - name: Publish game
         id: deployment

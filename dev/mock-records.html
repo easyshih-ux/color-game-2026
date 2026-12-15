@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>本機模擬學習紀錄（僅供驗收，不會發布）</title>
+  <script src="../color-learning.js"></script>
+  <style>
+    body { margin: 0; padding: 24px; font-family: "Microsoft JhengHei", "Noto Sans TC", sans-serif; background: #f8fafc; color: #0f172a; }
+    h1 { margin: 0 0 6px; font-size: 26px; }
+    .note { margin: 0 0 18px; color: #475569; }
+    .box { margin: 0 0 18px; padding: 14px 16px; border: 1px solid #cbd5e1; border-radius: 12px; background: #fff; }
+    table { width: 100%; border-collapse: collapse; background: #fff; }
+    th, td { padding: 8px 10px; border: 1px solid #cbd5e1; text-align: left; font-size: 15px; }
+    th { background: #e2e8f0; }
+    button { min-height: 40px; padding: 6px 14px; border: 1px solid #94a3b8; border-radius: 10px; background: #fff; font: inherit; font-weight: 800; cursor: pointer; }
+    a { color: #1d4ed8; }
+  </style>
+</head>
+<body>
+  <h1>本機模擬學習紀錄</h1>
+  <p class="note">這一頁只在本機驗收時使用，不在部署白名單中。紀錄只存在這台裝置的瀏覽器裡；下一階段改寫入 Firebase。</p>
+  <div class="box">
+    <div>目前使用的組別：<strong id="group">（尚未登記）</strong></div>
+    <div>已通過的任務密碼：<span id="unlocks"></span></div>
+    <div>模擬任務密碼：色相 1111、明度 2222、彩度 3333（所有班級相同）</div>
+  </div>
+  <p><button id="refresh" type="button">重新整理</button> <button id="clear" type="button">清除全部模擬紀錄</button> <a href="../index.html">回到封印之門</a></p>
+  <table>
+    <thead><tr><th>組別代碼</th><th>班級</th><th>組員座號</th><th>單元</th><th>紀錄點</th><th>第一次時間</th><th>最近一次時間</th><th>次數</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <script>
+    const order = { hue: 1, brightness: 2, chroma: 3, elements: 4 };
+    const pointOrder = { start: 1, materialDone: 2, gameDone: 3 };
+    const time = (value) => new Date(value).toLocaleString("zh-TW", { hour12: false });
+    function render() {
+      const group = ColorLearning.currentGroup();
+      document.querySelector("#group").textContent = group ? `${ColorLearning.describeGroup(group)}（${group.groupKey}）` : "（尚未登記）";
+      document.querySelector("#unlocks").textContent = ColorLearning.TASK_STAGES.filter((stage) => ColorLearning.isUnlocked(stage)).map((stage) => ColorLearning.UNITS[stage]).join("、") || "無";
+      const rows = ColorLearning.records().slice().sort((a, b) => a.groupKey.localeCompare(b.groupKey) || order[a.unit] - order[b.unit] || pointOrder[a.checkpoint] - pointOrder[b.checkpoint]);
+      const body = document.querySelector("#rows");
+      body.replaceChildren(...rows.map((item) => {
+        const tr = document.createElement("tr");
+        [item.groupKey, item.classId, item.seats.map(ColorLearning.formatSeat).join("、"), ColorLearning.UNITS[item.unit], ColorLearning.CHECKPOINTS[item.checkpoint], time(item.firstAt), time(item.lastAt), item.count]
+          .forEach((value) => tr.append(Object.assign(document.createElement("td"), { textContent: value })));
+        return tr;
+      }));
+      if (!rows.length) body.innerHTML = '<tr><td colspan="8">目前沒有紀錄。</td></tr>';
+    }
+    document.querySelector("#refresh").addEventListener("click", render);
+    document.querySelector("#clear").addEventListener("click", () => { if (confirm("確定清除這台裝置上的全部模擬紀錄？")) { ColorLearning.clearRecords(); render(); } });
+    render();
+  </script>
+</body>
+</html>

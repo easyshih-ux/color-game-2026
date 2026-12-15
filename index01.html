@@ -1181,6 +1181,7 @@
   }
 </style>
 
+  <script src="color-learning.js"></script>
 </head>
 
 <body>
@@ -2649,7 +2650,9 @@
     }
 
     function updatePasswordButton() {
-      passwordButton.classList.toggle("is-ready", shouldShowPasswordButton());
+      const ready = shouldShowPasswordButton();
+      passwordButton.classList.toggle("is-ready", ready);
+      if (ready) window.ColorLearning?.record("hue", "materialDone");
     }
 
     updatePasswordButton();

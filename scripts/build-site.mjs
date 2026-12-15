@@ -29,7 +29,7 @@ export const EXTRA_FILES = Object.freeze([
 ]);
 
 // Never published, even if a page were to reference them.
-const BLOCKED = [/\.xlsx$/i, /\.docx$/i, /\.md$/i, /\.ps1$/i, /\.py$/i, /^test\.html$/i, /^\.github\//, /^scripts\//];
+const BLOCKED = [/\.xlsx$/i, /\.docx$/i, /\.md$/i, /\.ps1$/i, /\.py$/i, /^test\.html$/i, /^\.github\//, /^scripts\//, /^dev\//];
 
 const ASSET = String.raw`\.(?:png|webp|jpe?g|gif|mp4|webm|js|css)`;
 // Quoted references may contain spaces and brackets, e.g. "解謎圖片/色相/part1/色相驗證 (1).png".

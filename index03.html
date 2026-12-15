@@ -760,6 +760,7 @@
   }
 </style>
 
+  <script src="color-learning.js"></script>
 </head>
 <body>
   <div class="app">
@@ -1757,7 +1758,9 @@
     }
 
     function updateNextButton() {
-      nextButton.style.display = hasPasswordText() ? "inline-flex" : "none";
+      const ready = hasPasswordText();
+      nextButton.style.display = ready ? "inline-flex" : "none";
+      if (ready) window.ColorLearning?.record("chroma", "materialDone");
     }
 
     updateNextButton();

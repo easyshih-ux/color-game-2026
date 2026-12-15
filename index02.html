@@ -737,6 +737,7 @@
     }
 
   </style>
+  <script src="color-learning.js"></script>
 </head>
 <body>
   <main class="game">
@@ -1120,6 +1121,7 @@
 
     function showUnlockOverlay() {
       unlockOverlay.classList.add("show");
+      window.ColorLearning?.record("brightness", "materialDone");
     }
 
     function hideUnlockOverlay() {

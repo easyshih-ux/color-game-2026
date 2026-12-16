@@ -586,6 +586,8 @@
 
   // ---- 頁面進入檢查 ----
   const pageName = decodeURIComponent(window.location.pathname.split("/").pop() || "index.html");
+  // 顯示 HOME 鍵的頁面（允許清單）：學生實際學習、遊戲操作及闖關驗收的 7 個頁面，說明見下方 mountHomeButton。
+  const HOME_PAGES = ["index01.html", "index02.html", "index03.html", "hue-password.html", "brightness-password.html", "chroma-password.html", "elements-password.html"];
 
   // 共用平板：按瀏覽器「上一頁／下一頁」時，頁面可能直接從快取顯示（不重新執行進入檢查）。
   // 若這段期間已換組、結束使用或解鎖狀態改變，就重新載入，避免下一組看到前一組留下的畫面與作答狀態。
@@ -622,14 +624,16 @@
     } else {
       if (backend.mode !== "mock") firebaseClient().catch(() => {}); // 啟動後自動補送上一頁尚未送出的紀錄
       if (page.start) record(page.unit, "start");
-      if (document.body) mountHomeButton(); else document.addEventListener("DOMContentLoaded", mountHomeButton, { once: true });
+      if (HOME_PAGES.includes(pageName)) {
+        if (document.body) mountHomeButton(); else document.addEventListener("DOMContentLoaded", mountHomeButton, { once: true });
+      }
     }
   }
 
-  // 學生頁面固定的 HOME 鍵（右上角）：隨時返回任務首頁，保留目前組員身分與已通過的任務密碼，不寫入任何紀錄。
-  // 更換組員與結束使用統一在任務首頁操作。遊戲與闖關驗證頁離開後作答進度不會保留，因此先確認，避免誤觸。
-  // 各頁下方已有學習驗收鍵、開場翻頁鍵與作答按鈕，因此放在右上角；層級低於各頁過關提示視窗（z-index 9999）。
-  const CONFIRM_HOME_PAGES = ["index01.html", "index02.html", "index03.html", "hue-password.html", "brightness-password.html", "chroma-password.html", "elements-password.html"];
+  // HOME 鍵（右上角）只出現在學生實際學習、遊戲操作及闖關驗收的 7 個頁面（允許清單）；開場動畫與任務引導頁不顯示。
+  // 按下後返回任務首頁，保留目前組員身分與已通過的任務密碼，不寫入任何紀錄；更換組員與結束使用統一在任務首頁操作。
+  // 離開這些頁面後作答進度不會保留，因此先確認，避免誤觸。各頁下方已有學習驗收鍵與作答按鈕，因此放在右上角；
+  // 層級低於各頁過關提示視窗（z-index 9999）。
   function mountHomeButton() {
     if (document.querySelector("#cg2HomeButton")) return;
     const style = document.createElement("style");
@@ -639,11 +643,10 @@
     home.setAttribute("aria-label", "返回任務首頁");
     home.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5h4v5"/></svg><span>HOME</span>';
     home.onclick = () => {
-      if (CONFIRM_HOME_PAGES.includes(pageName)
-        && !window.confirm("要返回任務首頁嗎？\n這一頁目前的作答進度不會保留，已取得的學習紀錄仍會保留。")) return;
+      if (!window.confirm("要返回任務首頁嗎？\n這一頁目前的作答進度不會保留，已取得的學習紀錄仍會保留。")) return;
       window.location.href = "index.html";
     };
-    // 頁面最上方留出 HOME 鍵的高度，開啟頁面時不會蓋住標題與標籤（開場影片等固定畫面的頁面不受影響）。
+    // 頁面最上方留出 HOME 鍵的高度，開啟頁面時不會蓋住標題與標籤。
     const spacer = document.createElement("div");
     spacer.style.height = "56px";
     spacer.setAttribute("aria-hidden", "true");

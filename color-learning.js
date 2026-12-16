@@ -8,20 +8,23 @@
 //
 // 身分規則沿用「形式原理視覺實驗室」：學年度＋三位數班級＋座號，studentKey = 學年度-班級-座號。
 //
-// 後端（下方 FIREBASE_SETTINGS.mode）：
-//   mock     本機模擬資料，只供本機驗收（Phase 3B）。
-//   emulator 本機 Firebase 模擬器（Phase 4B），專案代碼 demo-color-game，不連線雲端。
-//   firebase 正式 Firebase 專案（Phase 4C 以後，需填入老師提供的網頁設定）。
-// 在 127.0.0.1／localhost 測試時，可用 localStorage「colorGame2.backendMode」暫時切換 mock／emulator。
+// 後端：正式網站一律使用 Firebase 正式專案（下方 FIREBASE_SETTINGS）。
+// /* @local-only:start */
+// 本機開發（127.0.0.1／localhost）預設使用本機模擬資料，不會連到正式專案；網址加上 ?backend= 可切換：
+//   mock     本機模擬資料（Phase 3B）。
+//   emulator 本機 Firebase 模擬器（Phase 4B），不連線雲端。
+//   firebase 正式 Firebase 專案（只在正式雲端驗收時使用）。
+// 標記 @local-only 之間的程式只供本機開發與測試；正式部署建置（scripts/build-site.mjs）會整段移除並掃描檢查。
+// /* @local-only:end */
 (() => {
   "use strict";
 
   const STORAGE = Object.freeze({
     group: "colorGame2.currentGroup.v1",
     unlocks: "colorGame2.taskUnlocks.v1",
-    records: "colorGame2.mockRecords.v1",
+    /* @local-only:start */ records: "colorGame2.mockRecords.v1", /* @local-only:end */
     teacherPreview: "colorGame2.teacherPreview.v1",
-    backendOverride: "colorGame2.backendMode"
+    /* @local-only:start */ backendOverride: "colorGame2.backendMode" /* @local-only:end */
   });
 
   const UNITS = Object.freeze({
@@ -115,20 +118,30 @@
   }
 
   // ---- 後端選擇 ----
-  // Phase 4C 由老師建立 Firebase 專案後，把 mode 改為 "firebase"，並填入網頁應用程式設定（公開識別碼，不是密碼）。
+  // 正式 Firebase 專案「色彩封印之門 2.0」（ysjh-color-game）的網頁應用程式設定：公開識別碼，不是密碼。
   const FIREBASE_SETTINGS = Object.freeze({
-    mode: "mock",
-    config: null
+    mode: "firebase",
+    config: Object.freeze({
+      apiKey: "AIzaSyD2SB8I4srQwdY4b4w5svoqrD2k60pBDiI",
+      authDomain: "ysjh-color-game.firebaseapp.com",
+      projectId: "ysjh-color-game",
+      storageBucket: "ysjh-color-game.firebasestorage.app",
+      messagingSenderId: "630338162206",
+      appId: "1:630338162206:web:657188c2214c102ad9680f"
+    })
   });
   const settings = FIREBASE_SETTINGS;
+  let mode = settings.mode;
+  /* @local-only:start */
+  // 本機開發：預設使用本機模擬資料，不會連到正式專案；網址加上 ?backend=mock｜emulator｜firebase 可切換（只在本機有效）。
   const isLocalHost = ["127.0.0.1", "localhost"].includes(window.location.hostname);
-  let mode = settings.mode || "mock";
+  const LOCAL_MODES = ["mock", "emulator", "firebase"];
   if (isLocalHost) {
-    // 本機驗收用：網址加上 ?backend=emulator 或 ?backend=mock 即可切換（只在本機有效）。
+    mode = "mock";
     const requested = new URLSearchParams(window.location.search).get("backend");
-    if (requested === "mock" || requested === "emulator") writeJson(STORAGE.backendOverride, requested);
+    if (LOCAL_MODES.includes(requested)) writeJson(STORAGE.backendOverride, requested);
     const override = readJson(STORAGE.backendOverride, null);
-    if (override === "mock" || override === "emulator") mode = override;
+    if (LOCAL_MODES.includes(override)) mode = override;
   }
 
   // ---- 本機模擬資料（只供本機驗收；正式版不使用）----
@@ -172,22 +185,26 @@
       return { ok: true };
     }
   };
+  /* @local-only:end */
 
   // ---- Firebase（模擬器或正式專案）----
   const FIREBASE_SDK_VERSION = "12.18.0";
+  /* @local-only:start */
   const EMULATOR_CONFIG = Object.freeze({
     apiKey: "demo-color-game-key",
     authDomain: "demo-color-game.firebaseapp.com",
     projectId: "demo-color-game",
     appId: "demo-color-game"
   });
+  /* @local-only:end */
   let clientPromise = null;
 
   function firebaseClient() {
     if (!clientPromise) {
       const sdk = (name) => import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-${name}.js`);
       clientPromise = Promise.all([sdk("app"), sdk("auth"), sdk("firestore")]).then(async ([appSdk, authSdk, fs]) => {
-        const config = mode === "emulator" ? EMULATOR_CONFIG : settings.config;
+        let config = settings.config;
+        /* @local-only:start */ if (mode === "emulator") config = EMULATOR_CONFIG; /* @local-only:end */
         if (!config) throw Object.assign(new Error("Firebase 尚未設定"), { code: "color/not-configured" });
         const app = appSdk.initializeApp(config);
         const auth = authSdk.getAuth(app);
@@ -200,10 +217,12 @@
         }
         // 離開頁面時關閉連線並釋放本機暫存，下一頁才能立即接手送出紀錄。
         window.addEventListener("pagehide", () => { fs.terminate(db).catch(() => {}); }, { once: true });
+        /* @local-only:start */
         if (mode === "emulator") {
           authSdk.connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
           fs.connectFirestoreEmulator(db, "127.0.0.1", 8080);
         }
+        /* @local-only:end */
         await auth.authStateReady();
         if (!auth.currentUser) await authSdk.signInAnonymously(auth);
         return { auth, db, fs };
@@ -396,11 +415,13 @@
     async writeCheckpoint() { return { ok: false }; }
   };
 
-  // 本機模擬資料（含模擬任務密碼）與本機模擬器只能在本機使用；正式網站即使設定錯誤也不會啟用。
+  /* @local-only:start */
+  // 本機模擬資料（含模擬任務密碼）與本機模擬器只能在本機使用；即使原始檔誤部署，也不會在正式網址啟用。
   if (!isLocalHost && mode !== "firebase") mode = "unavailable";
-  const backend = mode === "mock" ? mockBackend
-    : (mode === "emulator" || (mode === "firebase" && settings.config)) ? firebaseBackend
-      : unavailableBackend;
+  /* @local-only:end */
+  const backend =
+    /* @local-only:start */ mode === "mock" ? mockBackend : mode === "emulator" ? firebaseBackend : /* @local-only:end */
+    (mode === "firebase" && settings.config) ? firebaseBackend : unavailableBackend;
 
   // ---- 班級設定 ----
   let loadedConfig = null;
@@ -542,12 +563,15 @@
     if (!group) return Promise.resolve({ ok: false, reason: "no-group" });
     const name = unit + CHECKPOINT_SUFFIX[checkpoint];
     if (backend.mode !== "mock" && (group.sent || []).includes(name)) return Promise.resolve({ ok: true, reason: "already-sent" });
+    /* @local-only:start */
     if (backend.mode === "mock") {
       if (sentThisPage.has(name)) return Promise.resolve({ ok: true, reason: "already-sent" });
       sentThisPage.add(name);
     }
+    /* @local-only:end */
     return backend.writeCheckpoint(group, unit, checkpoint).catch((error) => ({ ok: false, reason: error?.code || "write-failed" }));
   }
+  /* @local-only:start */
   const sentThisPage = new Set();
 
   function records() {
@@ -558,6 +582,7 @@
   function clearRecords() {
     removeKey(STORAGE.records);
   }
+  /* @local-only:end */
 
   // ---- 頁面進入檢查 ----
   const pageName = decodeURIComponent(window.location.pathname.split("/").pop() || "index.html");
@@ -572,10 +597,13 @@
   });
 
   if (pageName === "teacher-checkpoints.html") {
+    /* @local-only:start */
     if (backend.mode === "mock") {
       // 本機模擬模式沒有教師登入，教師截點頁直接視為教師預覽。
       enableTeacherPreview();
-    } else if (!isTeacherPreview()) {
+    } else
+    /* @local-only:end */
+    if (!isTeacherPreview()) {
       // 正式版：須先在教師後台以 Google 教師帳號登入。
       window.location.replace("teacher.html");
     }
@@ -605,7 +633,7 @@
     MAX_MEMBERS,
     DEFAULT_MEMBERS,
     backendMode: backend.mode,
-    firebaseAppConfig: () => (backend.mode === "emulator" ? { ...EMULATOR_CONFIG, emulator: true } : backend.mode === "firebase" ? { ...settings.config, emulator: false } : null),
+    firebaseAppConfig: () => (/* @local-only:start */ backend.mode === "emulator" ? { ...EMULATOR_CONFIG, emulator: true } : /* @local-only:end */ backend.mode === "firebase" ? { ...settings.config, emulator: false } : null),
     loadConfig,
     classConfig,
     formatSeat,
@@ -623,7 +651,6 @@
     enableTeacherPreview,
     disableTeacherPreview,
     record,
-    records,
-    clearRecords
+    /* @local-only:start */ records, clearRecords, /* @local-only:end */
   });
 })();

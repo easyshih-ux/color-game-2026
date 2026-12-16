@@ -47,10 +47,12 @@ async function createClient(config) {
   const app = appSdk.initializeApp(appConfig, 'teacher');
   const auth = authSdk.getAuth(app);
   const db = fs.getFirestore(app);
+  /* @local-only:start */
   if (emulator) {
     authSdk.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
     fs.connectFirestoreEmulator(db, '127.0.0.1', 8080);
   }
+  /* @local-only:end */
   await authSdk.setPersistence(auth, authSdk.browserSessionPersistence);
   const googleProvider = new authSdk.GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -539,7 +541,9 @@ async function start() {
     setMessage('#loginMessage', '目前無法連線到 Firebase，請稍後再試。');
     return;
   }
+  /* @local-only:start */
   $('#emulatorLogin').hidden = !client.emulator;
+  /* @local-only:end */
   $('#googleSignIn').addEventListener('click', async () => {
     try {
       await client.signInWithPopup(client.auth, client.googleProvider);
@@ -548,11 +552,14 @@ async function start() {
         : error?.code === 'auth/popup-closed-by-user' ? '登入視窗已關閉，尚未完成登入。' : 'Google 登入目前無法使用，請稍後再試。');
     }
   });
+  /* @local-only:start */
+  // 本機模擬器測試登入（正式部署建置會移除）。
   $('#emulatorSignIn').addEventListener('click', async () => {
     const [sub, email, name] = $('#emulatorAccount').value.split('|');
     const credential = client.GoogleAuthProvider.credential(JSON.stringify({ sub, email, name, email_verified: true }));
     await client.signInWithCredential(client.auth, credential).catch((error) => setMessage('#loginMessage', errorText(error)));
   });
+  /* @local-only:end */
   $('#signOutButton').addEventListener('click', async () => {
     window.ColorLearning.disableTeacherPreview();
     await client.signOut(client.auth);

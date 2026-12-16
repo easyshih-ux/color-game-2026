@@ -63,7 +63,8 @@
       <p class="note">點選任一截點會從該處重新計時，並強制載入最新版本。這個頁面不會出現在學生遊戲流程中。</p>
     </header>
 
-    <section>
+    <section id="passwordSection">
+      <!-- @local-only:start -->
       <h2>今日接關密碼</h2>
       <p class="note">第二道明度與第三道彩度使用不同密碼。請先選擇節次與班級，再設定該節的 4 位接關密碼。</p>
       <form id="passwordForm" class="password-panel">
@@ -93,6 +94,7 @@
         </div>
         <p id="passwordMessage" class="password-message password-wide" aria-live="polite"></p>
       </form>
+      <!-- @local-only:end -->
     </section>
 
     <section>
@@ -160,12 +162,16 @@
       <div class="links">
         <button data-href="elements-intro.html">色彩三要素開場</button>
         <button data-href="elements-password.html">色彩三要素驗收</button>
+        <!-- @local-only:start -->
         <button data-href="evaluation new0618.html">遊戲評價</button>
         <button data-href="final-ending.html">完美破關</button>
+        <!-- @local-only:end -->
       </div>
     </section>
   </main>
   <script>
+    /* @local-only:start */
+    // 舊版 Apps Script 接關密碼（只在本機模擬模式使用；正式部署建置會移除）。
     const continueApiUrl = "https://script.google.com/macros/s/AKfycbx8jiW2JVvejI3wGGKwLl5PsqE00H1-osnz1-qAf80L7B8_rtKSfwX7EUW-szenJj9kBQ/exec";
     const passwordForm = document.querySelector("#passwordForm");
     const passwordClass = document.querySelector("#passwordClass");
@@ -263,9 +269,11 @@
     if (ColorLearning.backendMode === "mock") {
       showSavedPassword();
       loadClasses();
-    } else {
+    } else
+    /* @local-only:end */
+    {
       // 任務密碼改在教師後台設定；這裡只保留測試截點。
-      passwordForm.closest("section").replaceChildren(Object.assign(document.createElement("p"), { className: "note", innerHTML: '任務密碼請到 <a href="teacher.html">教師後台</a> 設定。' }));
+      document.querySelector("#passwordSection").replaceChildren(Object.assign(document.createElement("p"), { className: "note", innerHTML: '任務密碼請到 <a href="teacher.html">教師後台</a> 設定。' }));
     }
 
     document.querySelectorAll("[data-href]").forEach((button) => {

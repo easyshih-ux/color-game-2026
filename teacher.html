@@ -44,7 +44,7 @@
     .overlap-flag { color: #9a3e00; font-weight: 800; font-size: 0.9em; }
     dialog { max-width: 520px; border: 0; border-radius: 12px; padding: 22px; box-shadow: 0 18px 50px rgba(0,0,0,.25); }
     dialog p { line-height: 1.7; }
-    .emulator { border: 2px dashed #9a3e00; }
+    /* @local-only:start */ .emulator { border: 2px dashed #9a3e00; } /* @local-only:end */
     [hidden] { display: none !important; }
   </style>
   <script src="color-learning.js"></script>
@@ -63,13 +63,14 @@
 
     <section id="unavailablePanel" class="panel" hidden>
       <h2>教師後台尚未啟用</h2>
-      <p class="note">目前網站使用本機模擬資料，沒有連接 Firebase，因此無法使用教師後台。</p>
+      <p class="note">網站目前沒有連接 Firebase，因此無法使用教師後台。<!-- @local-only:start -->（本機模擬資料模式）<!-- @local-only:end --></p>
     </section>
 
     <section id="loginPanel" class="panel" hidden>
       <h2>教師登入</h2>
       <p class="note">請使用學校的 Google 帳號登入。第一次登入的帳號需要管理員核准後才能使用。</p>
       <button id="googleSignIn" class="primary" type="button">使用 Google 帳號登入</button>
+      <!-- @local-only:start -->
       <div id="emulatorLogin" class="emulator panel" hidden>
         <h3>本機模擬器測試登入</h3>
         <p class="note">只在本機 Firebase 模擬器出現，正式網站不會顯示。</p>
@@ -81,6 +82,7 @@
           <button id="emulatorSignIn" type="button">以此帳號登入</button>
         </div>
       </div>
+      <!-- @local-only:end -->
       <p id="loginMessage" class="message warn" aria-live="polite"></p>
     </section>
 

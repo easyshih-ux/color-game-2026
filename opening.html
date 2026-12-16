@@ -316,7 +316,10 @@
     const continueMessage = document.querySelector("#continueMessage");
     const continueCancel = document.querySelector("#continueCancel");
     const continueSubmit = document.querySelector("#continueSubmit");
+    /* @local-only:start */
+    // 舊版「從明度接關」（Apps Script）：按鈕已隱藏、不再使用；正式部署建置會移除。
     const continueApiUrl = "https://script.google.com/macros/s/AKfycbx8jiW2JVvejI3wGGKwLl5PsqE00H1-osnz1-qAf80L7B8_rtKSfwX7EUW-szenJj9kBQ/exec";
+    /* @local-only:end */
 
     function showStartScreen() {
       openingMovie.pause();
@@ -353,6 +356,7 @@
       continuePassword.value = continuePassword.value.replace(/\D/g, "").slice(0, 4);
     });
 
+    /* @local-only:start */
     continueForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       const className = continueClass.value;
@@ -387,6 +391,7 @@
         continueSubmit.disabled = false;
       }
     });
+    /* @local-only:end */
 
     openingMovie.play().catch(() => {
       skipMovie.textContent = "開始進入";

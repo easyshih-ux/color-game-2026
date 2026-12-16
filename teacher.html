@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>色彩學 教師後台</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; font-family: "Microsoft JhengHei", "Noto Sans TC", system-ui, sans-serif; color: #13213a; background: #f4f7fb; }
+    main { width: min(1100px, calc(100% - 28px)); margin: 0 auto; padding: 24px 0 48px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-bottom: 3px solid #204f9f; padding-bottom: 14px; }
+    h1 { margin: 0; flex: 1; color: #123b7a; font-size: clamp(26px, 4vw, 38px); }
+    h2 { margin: 0 0 12px; font-size: 22px; }
+    h3 { margin: 18px 0 8px; font-size: 18px; color: #123b7a; }
+    .note { margin: 6px 0; color: #4b5d78; line-height: 1.7; }
+    .warn { color: #9a3e00; font-weight: 800; }
+    .ok { color: #17663a; font-weight: 800; }
+    section.panel { margin-top: 18px; border: 1px solid #d7e0ec; border-radius: 10px; padding: 18px; background: #fff; }
+    button, select, input { font: inherit; font-size: 16px; }
+    button { min-height: 42px; border: 2px solid #2b61c7; border-radius: 8px; padding: 6px 14px; background: #fff; color: #123b7a; font-weight: 800; cursor: pointer; }
+    button:hover { background: #edf4ff; }
+    button:disabled { opacity: .5; cursor: default; }
+    button.primary { border-color: #ff9f1c; background: #ff9f1c; color: #17120a; }
+    button.danger { border-color: #b3261e; color: #b3261e; }
+    select, input[type="text"], input[type="number"], input[type="email"] { min-height: 42px; border: 2px solid #9aacc7; border-radius: 8px; padding: 6px 10px; background: #fff; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
+    nav.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    nav.tabs button[aria-selected="true"] { background: #204f9f; color: #fff; border-color: #204f9f; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 15px; }
+    th, td { border: 1px solid #d7e0ec; padding: 7px 8px; text-align: left; vertical-align: top; }
+    th { background: #e8f0ff; }
+    tr.clickable { cursor: pointer; }
+    tr.clickable:hover, tr.selected { background: #fff6e5; }
+    .status { display: inline-block; min-width: 72px; border-radius: 999px; padding: 2px 10px; text-align: center; font-weight: 800; font-size: 14px; }
+    .s0 { background: #eef1f5; color: #5a6b85; }
+    .s1 { background: #fff1c9; color: #7a5300; }
+    .s2 { background: #dcecff; color: #123b7a; }
+    .s3 { background: #d6f5e0; color: #17663a; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+    .card { border: 2px solid #d7e0ec; border-radius: 10px; padding: 14px; }
+    .card input[type="text"] { width: 7em; letter-spacing: 4px; font-size: 20px; text-align: center; }
+    .message { min-height: 24px; margin: 8px 0 0; font-weight: 800; }
+    .overlap-flag { color: #9a3e00; font-weight: 800; font-size: 0.9em; }
+    dialog { max-width: 520px; border: 0; border-radius: 12px; padding: 22px; box-shadow: 0 18px 50px rgba(0,0,0,.25); }
+    dialog p { line-height: 1.7; }
+    .emulator { border: 2px dashed #9a3e00; }
+    [hidden] { display: none !important; }
+  </style>
+  <script src="color-learning.js"></script>
+  <script type="module" src="teacher/teacher-app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>色彩學 教師後台</h1>
+      <span id="userLabel"></span>
+      <button id="signOutButton" type="button" hidden>登出</button>
+      <a href="index.html">回到封印之門</a>
+    </header>
+
+    <section id="loadingPanel" class="panel"><p class="note">正在連線…</p></section>
+
+    <section id="unavailablePanel" class="panel" hidden>
+      <h2>教師後台尚未啟用</h2>
+      <p class="note">目前網站使用本機模擬資料，沒有連接 Firebase，因此無法使用教師後台。</p>
+    </section>
+
+    <section id="loginPanel" class="panel" hidden>
+      <h2>教師登入</h2>
+      <p class="note">請使用學校的 Google 帳號登入。第一次登入的帳號需要管理員核准後才能使用。</p>
+      <button id="googleSignIn" class="primary" type="button">使用 Google 帳號登入</button>
+      <div id="emulatorLogin" class="emulator panel" hidden>
+        <h3>本機模擬器測試登入</h3>
+        <p class="note">只在本機 Firebase 模擬器出現，正式網站不會顯示。</p>
+        <div class="row">
+          <select id="emulatorAccount">
+            <option value="teacher-demo|teacher-demo@example.test|示範教師（管理員）">示範教師（管理員）</option>
+            <option value="teacher-new|teacher-new@example.test|新進教師（尚未核准）">新進教師（尚未核准）</option>
+          </select>
+          <button id="emulatorSignIn" type="button">以此帳號登入</button>
+        </div>
+      </div>
+      <p id="loginMessage" class="message warn" aria-live="polite"></p>
+    </section>
+
+    <section id="pendingPanel" class="panel" hidden>
+      <h2>尚未取得教師權限</h2>
+      <p id="pendingText" class="note"></p>
+    </section>
+
+    <div id="mainPanel" hidden>
+      <nav class="tabs" aria-label="後台功能">
+        <button type="button" data-tab="progress" aria-selected="true">學習進度</button>
+        <button type="button" data-tab="passwords" aria-selected="false">任務密碼</button>
+        <button type="button" data-tab="years" aria-selected="false">學年度與班級</button>
+        <button type="button" data-tab="review" aria-selected="false" hidden id="reviewTabButton">教師審核</button>
+        <button type="button" id="openCheckpoints">教師測試截點</button>
+      </nav>
+
+      <section id="tab-progress" class="panel">
+        <h2>班級學習進度</h2>
+        <div class="row">
+          <label>學年度 <select id="progressYear"></select></label>
+          <label>班級 <select id="progressClass"></select></label>
+          <button id="loadProgress" class="primary" type="button">查詢</button>
+          <button id="exportProgress" type="button" disabled>匯出 CSV</button>
+        </div>
+        <p class="note">點選某一列，可查看該生各階段時間及合作組員。</p>
+        <p id="progressMessage" class="message" aria-live="polite"></p>
+        <table id="progressTable" hidden>
+          <thead><tr><th>座號</th><th>色相</th><th>明度</th><th>彩度</th><th>三屬性綜合挑戰</th><th>最後活動</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div id="studentDetail" hidden></div>
+        <h3>小組使用歷程</h3>
+        <button id="loadSessions" type="button" disabled>載入本班小組歷程</button>
+        <table id="sessionTable" hidden>
+          <thead><tr><th>開始時間</th><th>組員座號</th><th>這次完成的紀錄點</th><th>結束時間</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+
+      <section id="tab-passwords" class="panel" hidden>
+        <h2>任務密碼</h2>
+        <p class="note">每個學年度分開設定。預設全部班級共用一組，各班如有特殊需求可另外覆寫。修改密碼不影響已完成的學習紀錄。</p>
+        <div class="row"><label>學年度 <select id="passwordYear"></select></label></div>
+        <h3>全部班級統一設定</h3>
+        <div id="passwordCards" class="cards"></div>
+        <h3>個別班級特殊設定（覆寫）</h3>
+        <div class="row">
+          <select id="overrideClass"></select>
+          <select id="overrideStage"></select>
+          <input id="overrideCode" type="text" inputmode="numeric" maxlength="4" placeholder="4 位數字">
+          <button id="overrideRandom" type="button">自動產生</button>
+          <label><input id="overrideEnabled" type="checkbox" checked> 開啟</label>
+          <button id="overrideSave" class="primary" type="button">儲存班級設定</button>
+        </div>
+        <table id="overrideTable">
+          <thead><tr><th>班級</th><th>任務</th><th>密碼</th><th>狀態</th><th>最後修改</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="passwordMessage" class="message" aria-live="polite"></p>
+      </section>
+
+      <section id="tab-years" class="panel" hidden>
+        <h2>學年度與班級</h2>
+        <p class="note">目前學生使用的學年度：<strong id="activeYearLabel"></strong>。切換學年度只改變學生登記時使用的年度，歷年資料都會保留。</p>
+        <table id="yearTable"><thead><tr><th>學年度</th><th>狀態</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="row">
+          <input id="newYear" type="text" inputmode="numeric" maxlength="4" placeholder="新學年度，例如 116">
+          <label><input id="copyClasses" type="checkbox" checked> 沿用目前學年度的班級</label>
+          <button id="createYear" type="button">新增學年度</button>
+        </div>
+        <p class="note">新學年度的三道任務密碼預設為「未設定」，請到「任務密碼」設定後才會開放。</p>
+        <h3>班級設定</h3>
+        <div class="row"><label>學年度 <select id="classYear"></select></label></div>
+        <table id="classTable"><thead><tr><th>班級</th><th>開放使用</th><th>最大座號</th><th></th></tr></thead><tbody></tbody></table>
+        <div class="row">
+          <input id="newClassId" type="text" inputmode="numeric" maxlength="3" placeholder="班級，例如 716">
+          <input id="newClassMax" type="number" min="1" max="200" value="30">
+          <button id="addClass" type="button">新增班級</button>
+        </div>
+        <p id="yearMessage" class="message" aria-live="polite"></p>
+      </section>
+
+      <section id="tab-review" class="panel" hidden>
+        <h2>教師審核</h2>
+        <h3>待審核申請</h3>
+        <table id="pendingTable"><thead><tr><th>姓名</th><th>Email</th><th></th></tr></thead><tbody></tbody></table>
+        <h3>已啟用教師</h3>
+        <table id="teacherTable"><thead><tr><th>姓名</th><th>Email</th><th></th></tr></thead><tbody></tbody></table>
+        <p id="reviewMessage" class="message" aria-live="polite"></p>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="batchDialog">
+    <h2>是否一併覆蓋個別班級的特殊設定？</h2>
+    <p id="batchText"></p>
+    <div class="row">
+      <button type="button" value="keep" class="primary">保留班級特殊設定</button>
+      <button type="button" value="replace" class="danger">一併覆蓋（刪除特殊設定）</button>
+      <button type="button" value="cancel">取消</button>
+    </div>
+  </dialog>
+</body>
+</html>

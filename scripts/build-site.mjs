@@ -18,14 +18,21 @@ export const PAGES = Object.freeze([
   'chroma-intro.html', 'index03.html', 'chroma-password.html',
   'elements-intro.html', 'elements-password.html',
   'evaluation new0618.html', 'final-ending.html',
-  'teacher-checkpoints.html'
+  'teacher-checkpoints.html',
+  'teacher.html'
 ]);
 
 // Files that pages reach by absolute URL (social preview) or that the deploy step generates.
 export const EXTRA_FILES = Object.freeze([
   'social-preview.png',
   'QR/學生版.png',
-  'QR/教師版.png'
+  'QR/教師版.png',
+  // 教師後台以 import 載入的模組（build 只追蹤 HTML 內的引用）。
+  'teacher/lab/academic-year.js',
+  'teacher/lab/academic-year-service.js',
+  'teacher/lab/class-config-service.js',
+  'teacher/lab/classroom-config.js',
+  'teacher/lab/teacher-application-service.js'
 ]);
 
 // Never published, even if a page were to reference them.

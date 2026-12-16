@@ -1,0 +1,676 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAnonymousStudent() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+
+    function isTeacher() {
+      return request.auth != null
+        && get(
+          /databases/$(database)/documents/teachers/$(request.auth.uid)
+        ).data.active == true;
+    }
+
+    function isGoogleUser() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function isActiveAdmin(uid) {
+      return exists(/databases/$(database)/documents/admins/$(uid))
+        && get(/databases/$(database)/documents/admins/$(uid)).data.active == true;
+    }
+
+    function isAdmin() {
+      return request.auth != null && isActiveAdmin(request.auth.uid);
+    }
+
+    function hasReviewLink(uid, action, eventId) {
+      return eventId is string
+        && eventId.size() >= 12
+        && getAfter(
+          /databases/$(database)/documents/teacherReviewHistory/$(eventId)
+        ).data.targetUid == uid
+        && getAfter(
+          /databases/$(database)/documents/teacherReviewHistory/$(eventId)
+        ).data.action == action
+        && getAfter(
+          /databases/$(database)/documents/teacherReviewHistory/$(eventId)
+        ).data.reviewedBy == request.auth.uid;
+    }
+
+    function hasValidClassConfig(classConfigKey) {
+      return request.resource.data.keys().hasAll([
+        'academicYear', 'classId', 'active', 'validSeatNumbers', 'updatedAt'
+      ]) && request.resource.data.keys().hasOnly([
+        'academicYear', 'classId', 'active', 'validSeatNumbers', 'updatedAt'
+      ])
+        && request.resource.data.academicYear is string
+        && request.resource.data.academicYear.matches('[0-9]+')
+        && request.resource.data.classId is string
+        && request.resource.data.classId.matches('[0-9]{3}')
+        && request.resource.data.active is bool
+        && request.resource.data.validSeatNumbers is list
+        && request.resource.data.validSeatNumbers.size() <= 200
+        && request.resource.data.validSeatNumbers.toSet().size() == request.resource.data.validSeatNumbers.size()
+        && classConfigKey == request.resource.data.academicYear + '-' + request.resource.data.classId
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /classConfigs/{classConfigKey} {
+      allow get, list: if isAnonymousStudent() || isTeacher();
+      allow create: if isTeacher() && hasValidClassConfig(classConfigKey);
+      allow update: if isTeacher()
+        && hasValidClassConfig(classConfigKey)
+        && request.resource.data.academicYear == resource.data.academicYear
+        && request.resource.data.classId == resource.data.classId;
+      allow delete: if false;
+    }
+
+    function hasValidAcademicYear(academicYear) {
+      return request.resource.data.keys().hasAll([
+        'academicYear', 'status', 'createdAt', 'updatedAt'
+      ]) && request.resource.data.keys().hasOnly([
+        'academicYear', 'status', 'createdAt', 'updatedAt'
+      ])
+        && request.resource.data.academicYear is string
+        && request.resource.data.academicYear.matches('[0-9]{2,4}')
+        && request.resource.data.academicYear == academicYear
+        && request.resource.data.status in ['active', 'archived']
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /academicYears/{academicYear} {
+      allow read: if isTeacher();
+      allow create: if isTeacher()
+        && hasValidAcademicYear(academicYear)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isTeacher()
+        && hasValidAcademicYear(academicYear)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+
+    function hasValidAcademicYearSettings() {
+      return request.resource.data.keys().hasAll(['activeAcademicYear', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['activeAcademicYear', 'updatedAt'])
+        && request.resource.data.activeAcademicYear is string
+        && request.resource.data.activeAcademicYear.matches('[0-9]{2,4}')
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /appSettings/academicYear {
+      allow read: if isAnonymousStudent() || isTeacher();
+      allow create, update: if isTeacher() && hasValidAcademicYearSettings();
+      allow delete: if false;
+    }
+
+    function hasValidApplicationCreate(uid) {
+      return isGoogleUser()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasAll([
+          'uid', 'displayName', 'email', 'status', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'status', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() > 0
+        && request.resource.data.displayName == request.auth.token.name
+        && request.resource.data.email is string
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    function hasValidApplicationDecision(uid) {
+      return request.resource.data.keys().hasAll([
+          'uid', 'displayName', 'email', 'status', 'createdAt', 'updatedAt',
+          'reviewedAt', 'reviewedBy', 'lastReviewId'
+        ])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'updatedAt', 'reviewedAt', 'reviewedBy', 'lastReviewId'
+        ])
+        && request.resource.data.uid == uid
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.displayName == resource.data.displayName
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.status in ['approved', 'rejected', 'revoked']
+        && (request.resource.data.status != 'revoked' || !isActiveAdmin(uid))
+        && (
+          (resource.data.status == 'pending' && request.resource.data.status in ['approved', 'rejected'])
+          || (resource.data.status == 'approved' && request.resource.data.status == 'revoked')
+        )
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewedBy == request.auth.uid
+        && hasReviewLink(uid, request.resource.data.status, request.resource.data.lastReviewId)
+        && (
+          request.resource.data.status == 'rejected'
+          || (
+            request.resource.data.status == 'approved'
+            && getAfter(/databases/$(database)/documents/teachers/$(uid)).data.active == true
+            && getAfter(/databases/$(database)/documents/teachers/$(uid)).data.lastReviewId
+              == request.resource.data.lastReviewId
+          )
+          || (
+            request.resource.data.status == 'revoked'
+            && getAfter(/databases/$(database)/documents/teachers/$(uid)).data.active == false
+            && getAfter(/databases/$(database)/documents/teachers/$(uid)).data.lastReviewId
+              == request.resource.data.lastReviewId
+          )
+        );
+    }
+
+    function hasValidLegacyRevocationApplication(uid) {
+      return isAdmin()
+        && !isActiveAdmin(uid)
+        && request.resource.data.keys().hasAll([
+          'uid', 'displayName', 'email', 'status', 'createdAt', 'updatedAt',
+          'reviewedAt', 'reviewedBy', 'lastReviewId'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'status', 'createdAt', 'updatedAt',
+          'reviewedAt', 'reviewedBy', 'lastReviewId'
+        ])
+        && request.resource.data.uid == uid
+        && request.resource.data.displayName is string
+        && request.resource.data.email is string
+        && request.resource.data.status == 'revoked'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewedBy == request.auth.uid
+        && hasReviewLink(uid, 'revoked', request.resource.data.lastReviewId)
+        && get(/databases/$(database)/documents/teachers/$(uid)).data.active == true
+        && getAfter(/databases/$(database)/documents/teachers/$(uid)).data.active == false
+        && getAfter(/databases/$(database)/documents/teachers/$(uid)).data.lastReviewId
+          == request.resource.data.lastReviewId;
+    }
+
+    match /teacherApplications/{uid} {
+      allow get: if request.auth != null && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if hasValidApplicationCreate(uid) || hasValidLegacyRevocationApplication(uid);
+      allow update: if isAdmin() && hasValidApplicationDecision(uid);
+      allow delete: if false;
+    }
+
+    function hasValidTeacherApproval(uid) {
+      return request.resource.data.active == true
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.approvedAt == request.time
+        && request.resource.data.approvedBy == request.auth.uid
+        && hasReviewLink(uid, 'approved', request.resource.data.lastReviewId)
+        && getAfter(/databases/$(database)/documents/teacherApplications/$(uid)).data.status == 'approved'
+        && getAfter(/databases/$(database)/documents/teacherApplications/$(uid)).data.lastReviewId
+          == request.resource.data.lastReviewId;
+    }
+
+    function hasValidTeacherRevocation(uid) {
+      return !isActiveAdmin(uid)
+        && resource.data.active == true
+        && request.resource.data.active == false
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.revokedAt == request.time
+        && request.resource.data.revokedBy == request.auth.uid
+        && hasReviewLink(uid, 'revoked', request.resource.data.lastReviewId)
+        && (
+          !existsAfter(/databases/$(database)/documents/teacherApplications/$(uid))
+          || (
+            getAfter(/databases/$(database)/documents/teacherApplications/$(uid)).data.status == 'revoked'
+            && getAfter(/databases/$(database)/documents/teacherApplications/$(uid)).data.lastReviewId
+              == request.resource.data.lastReviewId
+          )
+        );
+    }
+
+    match /teachers/{uid} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasAll([
+          'active', 'displayName', 'email', 'approvedAt', 'approvedBy', 'updatedAt', 'lastReviewId'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'active', 'displayName', 'email', 'approvedAt', 'approvedBy', 'updatedAt', 'lastReviewId'
+        ])
+        && hasValidTeacherApproval(uid);
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'active', 'displayName', 'email', 'approvedAt', 'approvedBy',
+          'revokedAt', 'revokedBy', 'updatedAt', 'lastReviewId'
+        ])
+        && (hasValidTeacherApproval(uid) || hasValidTeacherRevocation(uid));
+      allow delete: if false;
+    }
+
+    function hasValidReviewHistory(eventId) {
+      return request.resource.data.keys().hasAll([
+          'targetUid', 'action', 'reviewedBy', 'reviewedAt', 'previousStatus', 'nextStatus'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'targetUid', 'action', 'reviewedBy', 'reviewedAt', 'previousStatus', 'nextStatus'
+        ])
+        && request.resource.data.targetUid is string
+        && request.resource.data.targetUid.size() > 0
+        && request.resource.data.action in ['approved', 'rejected', 'revoked']
+        && (request.resource.data.action != 'revoked'
+          || !isActiveAdmin(request.resource.data.targetUid))
+        && request.resource.data.nextStatus == request.resource.data.action
+        && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewedAt == request.time
+        && (
+          (
+            request.resource.data.action in ['approved', 'rejected']
+            && request.resource.data.previousStatus == 'pending'
+            && get(
+              /databases/$(database)/documents/teacherApplications/$(request.resource.data.targetUid)
+            ).data.status == 'pending'
+            && getAfter(
+              /databases/$(database)/documents/teacherApplications/$(request.resource.data.targetUid)
+            ).data.status == request.resource.data.action
+            && getAfter(
+              /databases/$(database)/documents/teacherApplications/$(request.resource.data.targetUid)
+            ).data.lastReviewId == eventId
+          )
+          || (
+            request.resource.data.action == 'revoked'
+            && request.resource.data.previousStatus in ['approved', 'teacher-only']
+            && get(
+              /databases/$(database)/documents/teachers/$(request.resource.data.targetUid)
+            ).data.active == true
+            && getAfter(
+              /databases/$(database)/documents/teachers/$(request.resource.data.targetUid)
+            ).data.active == false
+            && getAfter(
+              /databases/$(database)/documents/teachers/$(request.resource.data.targetUid)
+            ).data.lastReviewId == eventId
+            && (
+              (
+                request.resource.data.previousStatus == 'teacher-only'
+                && !exists(
+                  /databases/$(database)/documents/teacherApplications/$(request.resource.data.targetUid)
+                )
+                && getAfter(
+                  /databases/$(database)/documents/teacherApplications/$(request.resource.data.targetUid)
+                ).data.status == 'revoked'
+                && getAfter(
+                  /databases/$(database)/documents/teacherApplications/$(request.resource.data.targetUid)
+                ).data.lastReviewId == eventId
+              )
+              || (
+                request.resource.data.previousStatus == 'approved'
+                && get(
+                  /databases/$(database)/documents/teacherApplications/$(request.resource.data.targetUid)
+                ).data.status == 'approved'
+                && getAfter(
+                  /databases/$(database)/documents/teacherApplications/$(request.resource.data.targetUid)
+                ).data.status == 'revoked'
+                && getAfter(
+                  /databases/$(database)/documents/teacherApplications/$(request.resource.data.targetUid)
+                ).data.lastReviewId == eventId
+              )
+            )
+          )
+        );
+    }
+
+    match /teacherReviewHistory/{eventId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && hasValidReviewHistory(eventId);
+      allow update, delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow read, write: if false;
+    }
+
+    match /adminProtectionProbes/{uid} {
+      allow get: if isAdmin() && isActiveAdmin(uid);
+      allow list, create, update, delete: if false;
+    }
+
+    // =====================================================================
+    // 色彩學 2.0（Phase 4B）：任務密碼、小組歷程、學習紀錄
+    // 以上的學年度、班級、教師申請與授權規則沿用「形式原理視覺實驗室」。
+    // =====================================================================
+
+    function isActiveTeacher() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/teachers/$(request.auth.uid)).data.active == true;
+    }
+
+    function isStaff() {
+      return isActiveTeacher() || isAdmin();
+    }
+
+    function taskStages() {
+      return ['hue', 'brightness', 'chroma'];
+    }
+
+    function activeAcademicYear() {
+      return get(/databases/$(database)/documents/appSettings/academicYear).data.activeAcademicYear;
+    }
+
+    // ---- 任務密碼：每學年度一組全校設定（scope = all），可再針對個別班級覆寫 ----
+    function taskPasswordFields() {
+      return ['academicYear', 'scope', 'stage', 'code', 'enabled', 'updatedAt', 'updatedBy'];
+    }
+
+    function hasValidTaskPassword(passwordId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(taskPasswordFields())
+        && d.keys().hasAll(taskPasswordFields())
+        && d.academicYear is string
+        && d.academicYear.matches('[0-9]{2,4}')
+        && d.scope is string
+        && (d.scope == 'all' || d.scope.matches('[0-9]{3}'))
+        && d.stage in taskStages()
+        && d.code is string
+        && d.code.matches('[0-9]{4}')
+        && d.enabled is bool
+        && passwordId == d.academicYear + '_' + d.scope + '_' + d.stage
+        && d.updatedAt == request.time
+        && d.updatedBy == request.auth.uid;
+    }
+
+    match /taskPasswords/{passwordId} {
+      allow get, list: if isStaff();
+      allow create: if isStaff() && hasValidTaskPassword(passwordId);
+      allow update: if isStaff()
+        && hasValidTaskPassword(passwordId)
+        && request.resource.data.academicYear == resource.data.academicYear
+        && request.resource.data.scope == resource.data.scope
+        && request.resource.data.stage == resource.data.stage;
+      // 只能刪除「個別班級覆寫」，刪除後該班改用全校設定；全校設定只能停用。
+      allow delete: if isStaff() && resource.data.scope != 'all';
+    }
+
+    function taskPasswordPath(academicYear, scope, stage) {
+      return /databases/$(database)/documents/taskPasswords/$(academicYear + '_' + scope + '_' + stage);
+    }
+
+    // 有班級覆寫就用覆寫設定，否則用全校設定；兩者都沒有時 get() 失敗，等同「未設定」。
+    function effectiveTaskPassword(academicYear, classId, stage) {
+      return exists(taskPasswordPath(academicYear, classId, stage))
+        ? get(taskPasswordPath(academicYear, classId, stage)).data
+        : get(taskPasswordPath(academicYear, 'all', stage)).data;
+    }
+
+    // ---- 小組歷程：每次登記組員產生一筆，只能新增時間欄位 ----
+    function groupSessionFields() {
+      return ['sessionId', 'uid', 'academicYear', 'classId', 'seats', 'memberKeys', 'createdAt'];
+    }
+
+    function memberKeyAt(d, index) {
+      return d.academicYear + '-' + d.classId + '-' + string(d.seats[index]);
+    }
+
+    function hasValidGroupSessionCreate(sessionId) {
+      let d = request.resource.data;
+      let room = get(/databases/$(database)/documents/classConfigs/$(d.academicYear + '-' + d.classId)).data;
+      return isAnonymousStudent()
+        && d.keys().hasOnly(groupSessionFields())
+        && d.keys().hasAll(groupSessionFields())
+        && d.sessionId == sessionId
+        && sessionId.matches('[A-Za-z0-9_-]{16,40}')
+        && d.uid == request.auth.uid
+        && d.academicYear == activeAcademicYear()
+        && d.classId is string
+        && d.classId.matches('[0-9]{3}')
+        && room.active == true
+        && d.seats is list
+        && d.seats.size() >= 1
+        && d.seats.size() <= 3
+        && d.seats.toSet().size() == d.seats.size()
+        && room.validSeatNumbers.hasAll(d.seats)
+        && d.memberKeys is list
+        && d.memberKeys.size() == d.seats.size()
+        && d.memberKeys[0] == memberKeyAt(d, 0)
+        && (d.seats.size() < 2 || d.memberKeys[1] == memberKeyAt(d, 1))
+        && (d.seats.size() < 3 || d.memberKeys[2] == memberKeyAt(d, 2))
+        && d.createdAt == request.time;
+    }
+
+    function hasUnlock(sessionId, stage) {
+      return exists(/databases/$(database)/documents/taskUnlocks/$(sessionId + '_' + stage));
+    }
+
+    // 每個紀錄點對應的任務密碼（綜合挑戰需要已通過彩度）。
+    function checkpointStages() {
+      return {
+        'hueStarted': 'hue', 'hueMaterialDone': 'hue', 'hueGameDone': 'hue',
+        'brightnessStarted': 'brightness', 'brightnessMaterialDone': 'brightness', 'brightnessGameDone': 'brightness',
+        'chromaStarted': 'chroma', 'chromaMaterialDone': 'chroma', 'chromaGameDone': 'chroma',
+        'elementsStarted': 'chroma', 'elementsGameDone': 'chroma'
+      };
+    }
+
+    // 一次只寫一個紀錄點（lastCheckpoint）：第一次寫入、伺服器時間，且本組已通過該任務密碼。
+    function groupSessionUpdateOk(sessionId, changed) {
+      let d = request.resource.data;
+      return (
+        d.lastCheckpoint in checkpointStages()
+        && changed.hasOnly(['lastCheckpoint', d.lastCheckpoint + 'At'])
+        && changed.hasAll([d.lastCheckpoint + 'At'])
+        && !((d.lastCheckpoint + 'At') in resource.data)
+        && d[d.lastCheckpoint + 'At'] == request.time
+        && hasUnlock(sessionId, checkpointStages()[d.lastCheckpoint])
+      ) || (
+        changed.hasOnly(['endedAt'])
+        && !('endedAt' in resource.data)
+        && d.endedAt == request.time
+      );
+    }
+
+    match /groupSessions/{sessionId} {
+      allow get: if isStaff() || (isAnonymousStudent() && resource.data.uid == request.auth.uid);
+      allow list: if isStaff();
+      allow create: if hasValidGroupSessionCreate(sessionId);
+      allow update: if isAnonymousStudent()
+        && resource.data.uid == request.auth.uid
+        && groupSessionUpdateOk(sessionId, request.resource.data.diff(resource.data).affectedKeys());
+      allow delete: if false;
+    }
+
+    // ---- 裝置狀態：目前是哪一組；同時限制猜密碼的速度 ----
+    function deviceFields() {
+      return [
+        'uid', 'currentSessionId', 'academicYear', 'classId', 'memberKeys',
+        'attemptCount', 'lastAttemptAt', 'pendingStage', 'pendingCode', 'updatedAt'
+      ];
+    }
+
+    function hasValidDeviceSignIn(uid) {
+      let d = request.resource.data;
+      let session = getAfter(/databases/$(database)/documents/groupSessions/$(d.currentSessionId)).data;
+      return isAnonymousStudent()
+        && uid == request.auth.uid
+        && d.keys().hasOnly(deviceFields())
+        && d.keys().hasAll(deviceFields())
+        && d.uid == uid
+        && session.uid == uid
+        && d.academicYear == session.academicYear
+        && d.classId == session.classId
+        && d.memberKeys == session.memberKeys
+        && d.attemptCount == 0
+        && d.pendingStage == ''
+        && d.pendingCode == ''
+        && d.updatedAt == request.time;
+    }
+
+    // 每次嘗試至少間隔 3 秒，同一次使用最多 30 次。
+    function isPasswordAttempt() {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys()
+          .hasOnly(['attemptCount', 'lastAttemptAt', 'pendingStage', 'pendingCode', 'updatedAt'])
+        && resource.data.currentSessionId != ''
+        && d.attemptCount == resource.data.attemptCount + 1
+        && d.attemptCount <= 30
+        && request.time > resource.data.lastAttemptAt + duration.value(3, 's')
+        && d.lastAttemptAt == request.time
+        && d.updatedAt == request.time
+        && d.pendingStage in taskStages()
+        && d.pendingCode is string
+        && d.pendingCode.matches('[0-9]{4}');
+    }
+
+    function isDeviceSignOut() {
+      let d = request.resource.data;
+      return d.diff(resource.data).affectedKeys()
+          .hasOnly(['currentSessionId', 'memberKeys', 'pendingStage', 'pendingCode', 'updatedAt'])
+        && d.currentSessionId == ''
+        && d.memberKeys == []
+        && d.pendingStage == ''
+        && d.pendingCode == ''
+        && d.updatedAt == request.time;
+    }
+
+    match /deviceSessions/{uid} {
+      allow get: if isStaff() || (isAnonymousStudent() && uid == request.auth.uid);
+      allow list: if isStaff();
+      allow create: if hasValidDeviceSignIn(uid)
+        && request.resource.data.lastAttemptAt == request.time;
+      // 換組時保留上次嘗試的時間，不能用換組來重設限速。
+      allow update: if isAnonymousStudent()
+        && uid == request.auth.uid
+        && (
+          (hasValidDeviceSignIn(uid) && request.resource.data.lastAttemptAt == resource.data.lastAttemptAt)
+          || isPasswordAttempt()
+          || isDeviceSignOut()
+        );
+      allow delete: if false;
+    }
+
+    // ---- 任務密碼驗證：在伺服器端比對，學生讀不到密碼 ----
+    function unlockFields() {
+      return ['sessionId', 'stage', 'uid', 'academicYear', 'classId', 'createdAt'];
+    }
+
+    function hasValidUnlock(unlockId) {
+      let d = request.resource.data;
+      let device = get(/databases/$(database)/documents/deviceSessions/$(request.auth.uid)).data;
+      let session = get(/databases/$(database)/documents/groupSessions/$(d.sessionId)).data;
+      return d.keys().hasOnly(unlockFields())
+        && d.keys().hasAll(unlockFields())
+        && d.stage in taskStages()
+        && unlockId == d.sessionId + '_' + d.stage
+        && d.uid == request.auth.uid
+        && session.uid == request.auth.uid
+        && d.academicYear == session.academicYear
+        && d.classId == session.classId
+        && device.currentSessionId == d.sessionId
+        && device.pendingStage == d.stage
+        && request.time < device.lastAttemptAt + duration.value(30, 's')
+        && effectiveTaskPassword(session.academicYear, session.classId, d.stage).enabled == true
+        && device.pendingCode == effectiveTaskPassword(session.academicYear, session.classId, d.stage).code
+        && d.createdAt == request.time;
+    }
+
+    match /taskUnlocks/{unlockId} {
+      allow get: if isStaff() || (isAnonymousStudent() && resource.data.uid == request.auth.uid);
+      allow list: if isStaff();
+      allow create: if isAnonymousStudent() && hasValidUnlock(unlockId);
+      allow update, delete: if false;
+    }
+
+    // ---- 學生個別學習紀錄：每個階段只記錄第一次的時間、組員與小組歷程 ----
+    // 欄位：academicYear, classId, seatNo, studentKey, lastActiveAt, lastCheckpoint,
+    //       {紀錄點}At／{紀錄點}With（組員座號）／{紀錄點}Session（小組歷程代碼）
+    function progressChangedKeys() {
+      return resource == null
+        ? request.resource.data.keys().toSet()
+        : request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function hasValidProgressWrite(studentKey) {
+      let device = get(/databases/$(database)/documents/deviceSessions/$(request.auth.uid)).data;
+      return hasValidProgressWriteFor(studentKey, progressChangedKeys(), device,
+        get(/databases/$(database)/documents/groupSessions/$(device.currentSessionId)).data);
+    }
+
+    function hasValidProgressWriteFor(studentKey, changed, device, session) {
+      let d = request.resource.data;
+      let cp = d.lastCheckpoint;
+      return cp in checkpointStages()
+        && changed.hasOnly(['academicYear', 'classId', 'seatNo', 'studentKey', 'lastActiveAt', 'lastCheckpoint',
+          cp + 'At', cp + 'With', cp + 'Session'])
+        && changed.hasAll([cp + 'At', cp + 'With', cp + 'Session'])
+        && (resource == null || !((cp + 'At') in resource.data))
+        && d.academicYear is string
+        && d.classId is string
+        && d.seatNo is int
+        && d.seatNo > 0
+        && d.studentKey == studentKey
+        && studentKey == d.academicYear + '-' + d.classId + '-' + string(d.seatNo)
+        && studentKey in device.memberKeys
+        && session.uid == request.auth.uid
+        && d.academicYear == session.academicYear
+        && d.classId == session.classId
+        && d.lastActiveAt == request.time
+        && d[cp + 'At'] == request.time
+        && d[cp + 'With'] == session.seats
+        && d[cp + 'Session'] == device.currentSessionId
+        && hasUnlock(device.currentSessionId, checkpointStages()[cp]);
+    }
+
+    function isCurrentMember(studentKey) {
+      return exists(/databases/$(database)/documents/deviceSessions/$(request.auth.uid))
+        && studentKey in get(/databases/$(database)/documents/deviceSessions/$(request.auth.uid)).data.memberKeys;
+    }
+
+    match /studentProgress/{studentKey} {
+      allow get: if isStaff() || (isAnonymousStudent() && isCurrentMember(studentKey));
+      allow list: if isStaff();
+      allow create, update: if isAnonymousStudent() && hasValidProgressWrite(studentKey);
+      allow delete: if false;
+    }
+
+    // ---- 使用中組員：只用來在登記時提醒「這位組員已在另一台 iPad 使用中」，不擋登記與紀錄 ----
+    function activeMemberFields() {
+      return ['studentKey', 'sessionId', 'uid', 'startedAt', 'ended'];
+    }
+
+    function hasValidActiveMemberSignIn(studentKey) {
+      let d = request.resource.data;
+      let session = getAfter(/databases/$(database)/documents/groupSessions/$(d.sessionId)).data;
+      return d.keys().hasOnly(activeMemberFields())
+        && d.keys().hasAll(activeMemberFields())
+        && d.studentKey == studentKey
+        && d.uid == request.auth.uid
+        && d.ended == false
+        && d.startedAt == request.time
+        && session.uid == request.auth.uid
+        && studentKey in session.memberKeys;
+    }
+
+    match /activeMembers/{studentKey} {
+      allow get: if isStaff() || isAnonymousStudent();
+      allow list: if isStaff();
+      // 登記時寫入（可取代其他平板的舊紀錄，即「改用這台」）。
+      allow create: if isAnonymousStudent() && hasValidActiveMemberSignIn(studentKey);
+      // 結束使用：只有登記的那台可標記結束；已被其他平板取代時不影響。
+      allow update: if isAnonymousStudent() && (
+        hasValidActiveMemberSignIn(studentKey)
+        || (
+          resource.data.uid == request.auth.uid
+          && resource.data.ended == false
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ended'])
+          && request.resource.data.ended == true
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

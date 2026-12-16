@@ -260,8 +260,13 @@
       }
     });
 
-    showSavedPassword();
-    loadClasses();
+    if (ColorLearning.backendMode === "mock") {
+      showSavedPassword();
+      loadClasses();
+    } else {
+      // 任務密碼改在教師後台設定；這裡只保留測試截點。
+      passwordForm.closest("section").replaceChildren(Object.assign(document.createElement("p"), { className: "note", innerHTML: '任務密碼請到 <a href="teacher.html">教師後台</a> 設定。' }));
+    }
 
     document.querySelectorAll("[data-href]").forEach((button) => {
       button.addEventListener("click", () => {

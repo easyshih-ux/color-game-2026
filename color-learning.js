@@ -622,7 +622,34 @@
     } else {
       if (backend.mode !== "mock") firebaseClient().catch(() => {}); // 啟動後自動補送上一頁尚未送出的紀錄
       if (page.start) record(page.unit, "start");
+      if (document.body) mountHomeButton(); else document.addEventListener("DOMContentLoaded", mountHomeButton, { once: true });
     }
+  }
+
+  // 學生頁面固定的 HOME 鍵（右上角）：隨時返回任務首頁，保留目前組員身分與已通過的任務密碼，不寫入任何紀錄。
+  // 更換組員與結束使用統一在任務首頁操作。遊戲與闖關驗證頁離開後作答進度不會保留，因此先確認，避免誤觸。
+  // 各頁下方已有學習驗收鍵、開場翻頁鍵與作答按鈕，因此放在右上角；層級低於各頁過關提示視窗（z-index 9999）。
+  const CONFIRM_HOME_PAGES = ["index01.html", "index02.html", "index03.html", "hue-password.html", "brightness-password.html", "chroma-password.html", "elements-password.html"];
+  function mountHomeButton() {
+    if (document.querySelector("#cg2HomeButton")) return;
+    const style = document.createElement("style");
+    style.textContent = "#cg2HomeButton{position:fixed;z-index:9000;right:max(10px,env(safe-area-inset-right));top:max(10px,env(safe-area-inset-top));display:flex;align-items:center;gap:6px;min-height:44px;border:1px solid #ffffff80;border-radius:999px;padding:8px 16px;background:#020617d9;color:#fff;font:800 15px/1.2 'Microsoft JhengHei','Noto Sans TC',system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 14px #0005;-webkit-tap-highlight-color:transparent}"
+      + "#cg2HomeButton svg{width:20px;height:20px;flex:none}";
+    const home = Object.assign(document.createElement("button"), { id: "cg2HomeButton", type: "button" });
+    home.setAttribute("aria-label", "返回任務首頁");
+    home.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5h4v5"/></svg><span>HOME</span>';
+    home.onclick = () => {
+      if (CONFIRM_HOME_PAGES.includes(pageName)
+        && !window.confirm("要返回任務首頁嗎？\n這一頁目前的作答進度不會保留，已取得的學習紀錄仍會保留。")) return;
+      window.location.href = "index.html";
+    };
+    // 頁面最上方留出 HOME 鍵的高度，開啟頁面時不會蓋住標題與標籤（開場影片等固定畫面的頁面不受影響）。
+    const spacer = document.createElement("div");
+    spacer.style.height = "56px";
+    spacer.setAttribute("aria-hidden", "true");
+    document.head.append(style);
+    document.body.prepend(spacer);
+    document.body.append(home);
   }
 
   window.ColorLearning = Object.freeze({

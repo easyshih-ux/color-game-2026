@@ -1458,11 +1458,8 @@
       const steps=values.slice(1).map((value,index)=>value-values[index]);
       const movesUp=steps.every(step=>step>=8 && step<=35);
       const movesDown=steps.every(step=>step<=-8 && step>=-35);
-      if(!movesUp && !movesDown) return false;
-
-      const steadyType=type==="s" ? "l" : "s";
-      const steadyValues=line.map(color=>color[steadyType]);
-      return Math.max(...steadyValues)-Math.min(...steadyValues)<=15;
+      // 只看指定屬性的逐步升降；另一個屬性（彩度漸層的明度、明度漸層的彩度）不要求固定。
+      return movesUp || movesDown;
     }
 
     function evaluateLevel4(){
@@ -1512,9 +1509,9 @@
       if(blackLowCount < 3) missing.push("加入 3 個低彩度（加黑－明度低）");
       if(pureHighHueCount < 4) missing.push("加入 4 個高彩度（純色－明度中）");
       if(!hasRepeat) missing.push("建立反覆節奏（相近配色至少重複 3 格）");
-      if(!hasChromaGradient) missing.push("建立彩度漸層（連續 4 格同色系，由鮮豔到灰濁，或反向）");
-      if(!hasLightGradient) missing.push("建立明度漸層（連續 4 格同色系，由明到暗，或反向）");
-      if(!hasSymmetry) missing.push("建立左右對稱（同一橫排至少 2 組左右對應色塊同色或相近色）");
+      if(!hasChromaGradient) missing.push("建立彩度漸層（連續 4 格同色系，由鮮豔到灰濁，或由灰濁到鮮豔）");
+      if(!hasLightGradient) missing.push("建立明度漸層（連續 4 格同色系，由亮到暗，或由暗到亮）");
+      if(!hasSymmetry) missing.push("建立左右對稱（同一橫排至少 2 組左右對應位置使用相同顏色）");
       if(!hasName) missing.push("作品命名至少 2 個字");
 
       if(state.isDemoWork) missing.unshift("示範作品不能直接通關，請按全部重來後自行完成");
@@ -1566,9 +1563,9 @@
         [`3 個低彩度（加黑－明度低）｜目前 ${ev.blackLowCount}/3`, ev.blackLowCount >= 3],
         [`4 個高彩度（純色－明度中）｜目前 ${ev.pureHighHueCount}/4`, ev.pureHighHueCount >= 4],
         [`反覆節奏｜相近配色重複 ${ev.repeatCount}/3 格`, ev.hasRepeat],
-        [`彩度漸層｜連續 4 格同色系，顏色由鮮豔到灰濁，或反向變化`, ev.hasChromaGradient],
-        [`明度漸層｜連續 4 格同色系，顏色由明到暗，或反向變化`, ev.hasLightGradient],
-        [`左右對稱｜同一橫排，左右對應色塊同色或相近色 ${ev.symmetryPairCount}/2 組<br><small>例：第 1 格與第 8 格、第 2 格與第 7 格顏色相同，就算 2 組，不需要整排對稱</small>`, ev.hasSymmetry],
+        [`彩度漸層｜連續 4 格同色系，顏色由鮮豔到灰濁，或由灰濁到鮮豔`, ev.hasChromaGradient],
+        [`明度漸層｜連續 4 格同色系，顏色由亮到暗，或由暗到亮`, ev.hasLightGradient],
+        [`左右對稱｜同一橫排，左右對應位置使用相同顏色 ${ev.symmetryPairCount}/2 組`, ev.hasSymmetry],
         [`作品命名至少 2 個字｜目前 ${ev.nameLength} 字`, ev.hasName],
       ];
       document.getElementById("checklistItems").innerHTML=items.map(([text,done])=>`<div class="check-item ${done?'done':''}">${done?'✓':'□'} ${text}</div>`).join("");

@@ -753,6 +753,16 @@
   .unified-submit-step { display: flex; gap: 10px; padding: 8px 0; font-weight: 900; color: #334155; line-height: 1.55; }
   .unified-submit-step .num { width: 28px; height: 28px; border-radius: 999px; background: #1f2937; color: #fff; display: grid; place-items: center; font-size: 14px; flex: 0 0 auto; margin-top: 1px; }
 
+  /* 作品繳交（Phase 4F） */
+  .submit-status { margin-top: 14px; border-radius: 18px; padding: 12px 16px; font-weight: 900; line-height: 1.6; background: #e0f2fe; color: #075985; }
+  .submit-status.ok { background: #dcfce7; color: #14532d; }
+  .submit-status.error { background: #ffe4e6; color: #9f1239; }
+  #submitWorkBtn:disabled { opacity: .45; cursor: not-allowed; }
+  .submitted-banner { margin: 16px auto 0; max-width: 720px; border-radius: 20px; padding: 14px 18px; background: #dcfce7; color: #14532d; font-weight: 1000; font-size: 20px; }
+  .submitted-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; max-width: 420px; margin: 12px auto 8px; }
+  .submitted-grid span { aspect-ratio: 1; border-radius: 6px; border: 1px solid rgba(15, 23, 42, .12); }
+  .submitted-meta { text-align: center; color: #334155; font-weight: 900; line-height: 1.7; }
+
   @media (max-width: 680px) {
     .unified-ending { border-radius: 26px; padding: 26px 18px; }
     .unified-ending::before { inset: 10px; border-radius: 20px; }
@@ -948,9 +958,11 @@
             <div id="level4Fail" class="fail hidden"></div>
 
             <div class="button-row">
-              <input class="input" id="artName" placeholder="作品名稱，例如：我的彩度能量格">
+              <input class="input" id="artName" maxlength="40" placeholder="作品名稱，例如：我的彩度能量格">
               <button class="btn" id="finishBtn">檢查通關</button>
+              <button class="btn" id="submitWorkBtn" type="button" disabled>確認繳交作品</button>
             </div>
+            <div id="submitStatus" class="submit-status hidden" aria-live="polite"></div>
           </div>
         </div>
       </section>
@@ -960,16 +972,16 @@
         <h2 class="unified-title">第三道封印｜彩度<br>任務完成</h2>
         <p class="unified-message">
           你已完成彩度偵測、彩度排序、低高低彩度波，以及彩度格子創作。<br>
-          作品已通過線上審核，最後一把色彩鑰匙已解鎖！
+          作品已成功繳交給老師，最後一把色彩鑰匙已解鎖！
         </p>
         <div class="unified-stamp">第三道封印已解除</div>
+        <div id="submittedBanner" class="submitted-banner hidden">✓ 作品繳交成功！老師可以在後台看到你們的作品。</div>
         <div id="resultArtName" class="notice" style="background:white;color:var(--ink);font-size:20px;"></div>
         <div class="unified-submit-steps">
-          <h3>保存作品</h3>
-          <div class="unified-submit-step"><div class="num">1</div><div>點選「下載作品圖片」，將完成的作品保存到裝置。</div></div>
-          <div class="unified-submit-step"><div class="num">2</div><div>若老師有在 Classroom 指定作業，再到 Classroom 附加圖片並繳交；是否繳交不影響遊戲通關。</div></div>
-
-          <div class="upload-warning">Classroom 作業由老師另外檢查，不影響第三道封印的遊戲通關。</div>
+          <h3>本組已繳交的作品</h3>
+          <div id="submittedGrid" class="submitted-grid" aria-label="已繳交的 32 格配色作品"></div>
+          <div id="submittedMeta" class="submitted-meta">正在讀取已繳交的作品…</div>
+          <div class="upload-warning">作品已直接繳交到色彩學網站，不需要再上傳到 Classroom。「下載作品圖片」可自行保存，不影響通關。</div>
         </div>
 
         <div id="unlockBanner" class="unified-password-box">
@@ -1053,6 +1065,9 @@
       artName:"",
       isDemoWork:false,
       l4Passed:false,
+      submitting:false,
+      submittedWork:null,
+      justSubmitted:false,
     };
 
     function shuffle(arr){
@@ -1570,6 +1585,8 @@
       ];
       document.getElementById("checklistItems").innerHTML=items.map(([text,done])=>`<div class="check-item ${done?'done':''}">${done?'✓':'□'} ${text}</div>`).join("");
 
+      renderSubmitButton(ev);
+
       const box=document.getElementById("missingBox");
       if(ev.ok){
         box.className="missing-box good";
@@ -1617,17 +1634,89 @@
       renderLevel4();
     }
 
+    // ---- 作品繳交（Phase 4F）：作品確認儲存到雲端後，才算完成第四關 ----
+    function workCells(){
+      return state.fills.map(color=>{ const c=parseHsl(color); return [c.h,c.s,c.l]; });
+    }
+
+    function renderSubmitButton(ev=evaluateLevel4()){
+      const btn=document.getElementById("submitWorkBtn");
+      if(!btn) return;
+      const done=Boolean(state.submittedWork);
+      btn.disabled=!ev.ok || state.submitting || done;
+      btn.textContent=state.submitting ? "繳交中，請稍候…" : done ? "本組作品已繳交" : "確認繳交作品";
+    }
+
+    function setSubmitStatus(text,type=""){
+      const box=document.getElementById("submitStatus");
+      box.textContent=text;
+      box.className="submit-status"+(type?" "+type:"")+(text?"":" hidden");
+    }
+
+    function passLevel4(){
+      state.l4Passed=true;
+      const pass=document.getElementById("level4Pass");
+      pass.textContent="第三道封印|彩度 解鎖成功！你已完成色彩能量任務。";
+      pass.classList.remove("hidden");
+      document.getElementById("level4Fail").classList.add("hidden");
+      renderResult();
+      showScreen("result");
+    }
+
+    async function submitWork(){
+      const ev=evaluateLevel4();
+      if(!ev.ok || state.submitting || state.submittedWork) return;
+      // 教師預覽：只檢視通關畫面，不繳交作品、不寫入任何紀錄。
+      if(window.ColorLearning?.isTeacherPreview()){
+        setSubmitStatus("教師預覽：不會繳交作品，直接顯示通關畫面。");
+        passLevel4();
+        return;
+      }
+      state.submitting=true;
+      renderSubmitButton(ev);
+      setSubmitStatus("作品繳交中，請不要關閉頁面…");
+      let result;
+      try{
+        result=await window.ColorLearning.submitChromaWork({title:state.artName.trim(),cells:workCells()});
+      }catch(error){
+        result={ok:false,message:"繳交未完成：網路連線中斷或逾時。作品和組員資料都還在，請確認網路後再按一次「確認繳交作品」。"};
+      }
+      state.submitting=false;
+      if(result && result.ok){
+        state.submittedWork=result.work;
+        state.justSubmitted=!result.existing;
+        setSubmitStatus(result.existing ? "本組這一輪已經繳交過作品，以下顯示已繳交的作品。" : "作品繳交成功！","ok");
+        passLevel4();
+      }else{
+        setSubmitStatus((result&&result.message)||"繳交未完成，請再按一次「確認繳交作品」。","error");
+        renderSubmitButton();
+      }
+    }
+
+    // 接續時（本組彩度第四關已完成）：從雲端讀回本組已繳交的作品。
+    async function loadSubmittedWork(){
+      const meta=document.getElementById("submittedMeta");
+      try{
+        const work=await window.ColorLearning.readChromaWork();
+        if(work){ state.submittedWork=work; renderResult(); }
+        else meta.textContent="找不到本組這一輪的作品紀錄。";
+      }catch(error){
+        meta.textContent="目前無法讀取已繳交的作品，請確認網路後重新整理頁面。";
+      }
+    }
+
     function finishLevel4(){
       const ev=evaluateLevel4();
       const pass=document.getElementById("level4Pass");
       const fail=document.getElementById("level4Fail");
-      if(ev.ok){
-        state.l4Passed=true;
-        pass.textContent="第三道封印|彩度 解鎖成功！你已完成色彩能量任務。";
+      if(ev.ok && state.submittedWork){
+        passLevel4();
+      }else if(ev.ok){
+        pass.textContent="作品符合所有通關條件！請按「確認繳交作品」，繳交成功後才算完成第四關。";
         pass.classList.remove("hidden");
         fail.classList.add("hidden");
-        renderResult();
-        showScreen("result");
+        renderSubmitButton(ev);
+        document.getElementById("submitWorkBtn").focus();
       }else{
         fail.textContent= ev.demo ? "示範作品不能通關，請按「全部重來」後自行完成。" : "第四關尚未通關，請依照缺少項目修正作品，再完成挑戰。";
         fail.classList.remove("hidden");
@@ -1637,7 +1726,21 @@
     }
 
     function renderResult(){
-      document.getElementById("resultArtName").textContent = state.artName.trim() ? `作品名稱：${state.artName.trim()}` : "作品名稱：我的彩度能量格";
+      const work=state.submittedWork;
+      const title=work ? work.title : state.artName.trim();
+      document.getElementById("resultArtName").textContent = title ? `作品名稱：${title}` : "作品名稱：我的彩度能量格";
+      document.getElementById("submittedBanner").classList.toggle("hidden",!state.justSubmitted);
+      const grid=document.getElementById("submittedGrid");
+      const meta=document.getElementById("submittedMeta");
+      if(work){
+        grid.replaceChildren(...work.cells.map(cell=>{ const span=document.createElement("span"); span.style.background=window.ColorLearning.chromaCellColor(cell); return span; }));
+        const when=work.submittedAt ? new Date(work.submittedAt).toLocaleString("zh-TW",{hour12:false}) : "";
+        meta.textContent=`${work.classId} 班 ${(work.seats||[]).map(n=>String(n).padStart(2,"0")).join("、")} 號${when?"｜繳交時間："+when:""}`;
+        document.getElementById("downloadBtn").hidden=false;
+      }else if(window.ColorLearning?.isTeacherPreview()){
+        grid.replaceChildren();
+        meta.textContent="教師預覽：不會繳交作品。";
+      }
       updateProgress();
     }
 
@@ -1648,11 +1751,14 @@
       if(!ctx) return;
       ctx.fillStyle="#fff"; ctx.fillRect(0,0,canvas.width,canvas.height);
       ctx.fillStyle="#0f172a"; ctx.font="bold 46px sans-serif"; ctx.textAlign="center";
-      ctx.fillText(state.artName.trim()||"我的彩度能量格",600,86);
+      const work=state.submittedWork;
+      const cells=work ? work.cells.map(cell=>window.ColorLearning.chromaCellColor(cell)) : state.fills;
+      const artTitle=(work ? work.title : state.artName.trim())||"我的彩度能量格";
+      ctx.fillText(artTitle,600,86);
       ctx.fillStyle="#475569"; ctx.font="26px sans-serif";
       ctx.fillText("第三道封印|彩度：色彩能量站｜第四關作品",600,130);
       const cols=L4_COLS, cell=125, gap=10, startX=(1200-(cols*cell+(cols-1)*gap))/2, startY=190;
-      state.fills.forEach((color,i)=>{
+      cells.forEach((color,i)=>{
         const col=i%cols,row=Math.floor(i/cols),x=startX+col*(cell+gap),y=startY+row*(cell+gap);
         ctx.fillStyle=color||"hsl(0 0% 94%)";
         ctx.fillRect(x,y,cell,cell);
@@ -1668,7 +1774,7 @@
       ctx.fillStyle="#475569"; ctx.font="22px sans-serif";
       ctx.fillText("彩度看的是鮮豔程度，不是亮暗。",600,920);
       const link=document.createElement("a");
-      const safe=(state.artName.trim()||"彩度作品").replace(/[\\/:*?"<>|]/g,"_");
+      const safe=(artTitle||"彩度作品").replace(/[\\/:*?"<>|]/g,"_");
       link.download=`${safe}.png`;
       link.href=canvas.toDataURL("image/png");
       link.click();
@@ -1707,6 +1813,7 @@
     document.getElementById("perfectDemoBtn").onclick=()=>autoDemo("perfect");
     document.getElementById("artName").oninput=e=>{state.artName=e.target.value;renderLevel4()};
     document.getElementById("finishBtn").onclick=finishLevel4;
+    document.getElementById("submitWorkBtn").onclick=submitWork;
     document.getElementById("downloadBtn").onclick=downloadArtwork;
 
 

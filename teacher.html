@@ -46,6 +46,22 @@
     #resumeTable th, #resumeTable td:nth-child(-n+2) { white-space: nowrap; }
     .reset-actions { display: flex; flex-wrap: wrap; gap: 4px; }
     .reset-actions button { padding: 4px 8px; font-size: 0.85em; }
+    /* 彩度作品集 */
+    .works-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; margin-top: 12px; }
+    .work-card { display: flex; flex-direction: column; gap: 6px; border: 2px solid #d7e0ec; border-radius: 12px; padding: 12px; background: #fff; text-align: left; font-weight: 400; color: #13213a; cursor: pointer; min-height: 0; }
+    .work-card:hover { border-color: #2b61c7; background: #fff; box-shadow: 0 6px 18px rgba(18, 59, 122, .12); }
+    .work-card.older { opacity: .72; }
+    .work-card strong { font-size: 17px; }
+    .work-card small { color: #4b5d78; }
+    .work-thumb { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; border-radius: 6px; overflow: hidden; }
+    .work-thumb span { aspect-ratio: 1; }
+    .work-tag { align-self: flex-start; border-radius: 999px; padding: 1px 10px; font-size: 13px; font-weight: 800; background: #d6f5e0; color: #17663a; }
+    .work-card.older .work-tag { background: #eef1f5; color: #5a6b85; }
+    dialog#workDialog { max-width: min(1100px, 96vw); width: 96vw; }
+    #workDialog .work-thumb { gap: 6px; max-width: min(900px, 100%, 150vh); margin: 12px auto; }
+    #workDialog .work-thumb span { border-radius: 8px; }
+    #workDialog h2 { font-size: clamp(24px, 3vw, 36px); text-align: center; }
+    #workDialogMeta { text-align: center; font-size: 18px; font-weight: 800; color: #4b5d78; }
     dialog { max-width: 520px; border: 0; border-radius: 12px; padding: 22px; box-shadow: 0 18px 50px rgba(0,0,0,.25); }
     dialog p { line-height: 1.7; }
     /* @local-only:start */ .emulator { border: 2px dashed #9a3e00; } /* @local-only:end */
@@ -99,6 +115,7 @@
       <nav class="tabs" aria-label="後台功能">
         <button type="button" data-tab="progress" aria-selected="true">學習進度</button>
         <button type="button" data-tab="passwords" aria-selected="false">任務密碼</button>
+        <button type="button" data-tab="works" aria-selected="false">彩度作品集</button>
         <button type="button" data-tab="years" aria-selected="false">學年度與班級</button>
         <button type="button" data-tab="review" aria-selected="false" hidden id="reviewTabButton">教師審核</button>
         <button type="button" id="openCheckpoints">教師測試截點</button>
@@ -158,6 +175,18 @@
         <p id="passwordMessage" class="message" aria-live="polite"></p>
       </section>
 
+      <section id="tab-works" class="panel" hidden>
+        <h2>彩度作品集</h2>
+        <p class="note">學生完成「第三道封印｜彩度」第四關 32 格配色後，由小組在網站上直接繳交（每組一件）。點選作品可放大欣賞，也可下載圖片。</p>
+        <div class="row">
+          <label>學年度 <select id="worksYear"></select></label>
+          <label>班級 <select id="worksClass"></select></label>
+          <button id="loadWorks" class="primary" type="button">查看作品</button>
+        </div>
+        <p id="worksMessage" class="message" aria-live="polite"></p>
+        <div id="worksGrid" class="works-grid"></div>
+      </section>
+
       <section id="tab-years" class="panel" hidden>
         <h2>學年度與班級</h2>
         <p class="note">目前學生使用的學年度：<strong id="activeYearLabel"></strong>。切換學年度只改變學生登記時使用的年度，歷年資料都會保留。</p>
@@ -189,6 +218,16 @@
       </section>
     </div>
   </main>
+
+  <dialog id="workDialog" aria-labelledby="workDialogTitle">
+    <h2 id="workDialogTitle"></h2>
+    <p id="workDialogMeta"></p>
+    <div id="workDialogGrid" class="work-thumb"></div>
+    <div class="row" style="justify-content:center">
+      <button id="workDownload" class="primary" type="button">下載作品圖片</button>
+      <button id="workClose" type="button">關閉</button>
+    </div>
+  </dialog>
 
   <dialog id="batchDialog">
     <h2>是否一併覆蓋個別班級的特殊設定？</h2>

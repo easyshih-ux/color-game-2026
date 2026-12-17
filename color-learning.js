@@ -26,6 +26,7 @@
     /* @local-only:start */ records: "colorGame2.mockRecords.v1", /* @local-only:end */
     teacherPreview: "colorGame2.teacherPreview.v1",
     /* @local-only:start */ mockProgress: "colorGame2.mockGroupProgress.v1", /* @local-only:end */
+    /* @local-only:start */ mockWorks: "colorGame2.mockChromaWorks.v1", /* @local-only:end */
     /* @local-only:start */ backendOverride: "colorGame2.backendMode" /* @local-only:end */
   });
 
@@ -78,6 +79,40 @@
     chroma: { game: "index03.html", password: "chroma-password.html" }
   });
   const progressId = (group) => group.memberKeys.join("_");
+
+  // ---- 彩度第 4 關作品（chromaWorks）：每組每一輪（彩度重設次數）一件，繳交後不能覆蓋 ----
+  // 色彩以整數 HSL 儲存（與學生調色滑桿完全相同，可原樣還原）；cells 為 32 格依「列 × 8 + 欄」順序，
+  // 每格 9 位數字「色相 3 位、彩度 3 位、明度 3 位」，例如 hsl(210 80% 55%) → 210080055。
+  const CHROMA_WORK = Object.freeze({ cols: 8, rows: 4, cells: 32, layout: "row-major", formatVersion: 1, titleMax: 40,
+    hue: [0, 360], sat: [0, 100], light: [20, 90] });
+  const chromaWorkId = (group, epoch) => `${progressId(group)}_r${Number(epoch) || 0}`;
+  const inRange = (value, [min, max]) => Number.isInteger(value) && value >= min && value <= max;
+  function encodeChromaCells(cells) {
+    if (!Array.isArray(cells) || cells.length !== CHROMA_WORK.cells) return null;
+    const pad = (value) => String(value).padStart(3, "0");
+    const parts = [];
+    for (const cell of cells) {
+      const [h, s, l] = Array.isArray(cell) ? cell.map(Number) : [];
+      if (!inRange(h, CHROMA_WORK.hue) || !inRange(s, CHROMA_WORK.sat) || !inRange(l, CHROMA_WORK.light)) return null;
+      parts.push(pad(h) + pad(s) + pad(l));
+    }
+    return parts.join("");
+  }
+  function decodeChromaCells(text) {
+    if (typeof text !== "string" || !/^[0-9]{288}$/.test(text)) return null;
+    return Array.from({ length: CHROMA_WORK.cells }, (_, index) => {
+      const part = text.slice(index * 9, index * 9 + 9);
+      return [Number(part.slice(0, 3)), Number(part.slice(3, 6)), Number(part.slice(6, 9))];
+    });
+  }
+  const chromaCellColor = ([h, s, l]) => `hsl(${h} ${s}% ${l}%)`;
+  function cleanWork(id, data) {
+    const cells = data ? decodeChromaCells(data.cells) : null;
+    if (!cells) return null;
+    const at = data.submittedAt?.toDate ? data.submittedAt.toDate().toISOString() : (typeof data.submittedAt === "string" ? data.submittedAt : "");
+    return { id, title: String(data.title || ""), cells, seats: data.seats || [], classId: data.classId, academicYear: data.academicYear,
+      chromaReset: Number(data.chromaReset) || 0, submittedAt: at };
+  }
   // 進度欄位所屬的任務（驗收第 1 段與該任務一起重設）。
   const PROGRESS_UNIT_OF = Object.freeze({ hue: "hue", brightness: "brightness", chroma: "chroma", huePassword: "hue", brightnessPassword: "brightness", chromaPassword: "chroma" });
   // 重設次數：教師在後台重設某任務時加 1。學生寫入時一併帶上登記時讀到的次數；
@@ -214,6 +249,17 @@
       all[id] = { ...(all[id] || {}), [field]: Math.max(value, Number(all[id]?.[field]) || 0) };
       writeJson(STORAGE.mockProgress, all);
       return { ok: true };
+    },
+    async submitChromaWork(group, work) {
+      const all = readJson(STORAGE.mockWorks, {});
+      if (cleanEpochs(readJson(STORAGE.mockProgress, {})[progressId(group)]).chroma !== work.chromaReset) return { ok: false, reason: "reset" };
+      if (all[work.id]) return { ok: true, existing: true, data: all[work.id] };
+      all[work.id] = { ...work.fields, submittedAt: new Date().toISOString() };
+      writeJson(STORAGE.mockWorks, all);
+      return { ok: true, existing: false, data: all[work.id] };
+    },
+    async readChromaWork(group, id) {
+      return readJson(STORAGE.mockWorks, {})[id] || null;
     },
     async verifyTaskPassword(stage, group, password) {
       if (String(password).trim() !== MOCK_CONFIG.taskPasswords[stage]) {
@@ -354,6 +400,28 @@
       }, { merge: true });
       return { ok: true };
     },
+    // 作品繳交：以交易（transaction）寫入，必須連上伺服器並得到確認才算成功；離線時不會先存在平板、也不會誤顯示成功。
+    // 同一組同一輪只有一件（文件編號固定）：已存在時不覆蓋，直接回傳已繳交的作品（重複點擊、換 iPad 重送都不會產生第二件）。
+    async submitChromaWork(group, work) {
+      const { db, fs } = await firebaseClient();
+      const ref = fs.doc(db, "chromaWorks", work.id);
+      return withTimeout(fs.runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(ref);
+        if (snapshot.exists()) return { ok: true, existing: true, data: snapshot.data() };
+        transaction.set(ref, { ...work.fields, submittedAt: fs.serverTimestamp() });
+        return { ok: true, existing: false };
+      }), 20000, "連線逾時").then(async (result) => {
+        if (result.existing) return result;
+        // 讀回伺服器上的資料（含伺服器時間），確認已儲存。
+        const saved = await withTimeout(fs.getDocFromServer(ref), 8000, "連線逾時").catch(() => null);
+        return { ok: true, existing: false, data: saved?.exists() ? saved.data() : { ...work.fields, submittedAt: new Date().toISOString() } };
+      });
+    },
+    async readChromaWork(group, id) {
+      const { db, fs } = await firebaseClient();
+      const snapshot = await withTimeout(fs.getDocFromServer(fs.doc(db, "chromaWorks", id)), 8000, "連線逾時");
+      return snapshot.exists() ? snapshot.data() : null;
+    },
     async endSession(group) {
       if (!group?.sessionId) return;
       const { auth, db, fs } = await firebaseClient();
@@ -492,7 +560,9 @@
     async verifyTaskPassword() { return { success: false, valid: false, message: "網站尚未完成雲端設定，請告訴老師。" }; },
     async writeCheckpoint() { return { ok: false }; },
     async writeProgress() { return { ok: false }; },
-    async readProgress() { return { progress: {}, epochs: cleanEpochs(null) }; }
+    async readProgress() { return { progress: {}, epochs: cleanEpochs(null) }; },
+    async submitChromaWork() { return { ok: false, reason: "unavailable" }; },
+    async readChromaWork() { return null; }
   };
 
   /* @local-only:start */
@@ -638,6 +708,7 @@
         });
         saved.progress = merged;
         saved.progressEpoch = cloud.epochs;
+        if (saved.chromaWork && saved.chromaWork.chromaReset !== cloud.epochs.chroma) delete saved.chromaWork;
       });
     } catch (error) {
       /* 讀不到時沿用這台平板上的進度 */
@@ -671,6 +742,57 @@
     updateGroupCache(group.sessionId, (saved) => { saved.progress = { ...cleanProgress(saved.progress), [field]: next }; });
     const epoch = Number(group.progressEpoch?.[PROGRESS_UNIT_OF[field]]) || 0;
     return backend.writeProgress(group, field, next, epoch).catch((error) => ({ ok: false, reason: error?.code || "write-failed" }));
+  }
+
+  // ---- 彩度作品：繳交與讀取（以目前登記的組員組合辨識，不以 iPad 辨識）----
+  function workMeta(group) {
+    const epoch = Number(group.progressEpoch?.chroma) || 0;
+    return { epoch, id: chromaWorkId(group, epoch) };
+  }
+
+  // 繳交：成功（含「本組這一輪已繳交過」）時回傳作品；失敗時回傳原因與給學生看的說明，作品仍留在畫面上可再繳交。
+  async function submitChromaWork({ title, cells }) {
+    const group = currentGroup();
+    if (!group) return { ok: false, reason: "no-group", message: "這台平板尚未登記組員，請回到首頁登記後再繳交。" };
+    if (isTeacherPreview()) return { ok: false, reason: "teacher-preview", message: "教師預覽不會繳交作品。" };
+    const name = String(title || "").trim();
+    const encoded = encodeChromaCells(cells);
+    if (name.length < 2 || name.length > CHROMA_WORK.titleMax || !encoded) {
+      return { ok: false, reason: "invalid", message: `作品資料不完整：請填滿 ${CHROMA_WORK.cells} 格，作品名稱 2～${CHROMA_WORK.titleMax} 個字。` };
+    }
+    const { epoch, id } = workMeta(group);
+    const fields = {
+      academicYear: group.academicYear, classId: group.classId, seats: group.seats, memberKeys: group.memberKeys,
+      groupId: progressId(group), title: name, cells: encoded, cols: CHROMA_WORK.cols, rows: CHROMA_WORK.rows,
+      layout: CHROMA_WORK.layout, formatVersion: CHROMA_WORK.formatVersion, chromaReset: epoch, sessionId: group.sessionId
+    };
+    let result;
+    try {
+      result = await backend.submitChromaWork(group, { id, chromaReset: epoch, fields });
+    } catch (error) {
+      const denied = error?.code === "permission-denied";
+      return { ok: false, reason: error?.code || "write-failed", message: denied
+        ? "繳交未完成：本組的登記或彩度進度已變更（例如老師剛重設進度）。作品仍在畫面上，請先下載保存，再回首頁重新進入彩度任務。"
+        : "繳交未完成：網路連線中斷或逾時。作品和組員資料都還在，請確認網路後再按一次「確認繳交作品」。" };
+    }
+    if (!result?.ok) return { ok: false, reason: result?.reason || "write-failed", message: result?.reason === "reset"
+      ? "繳交未完成：老師已重設本組的彩度進度。作品仍在畫面上，請先下載保存，再回首頁重新進入彩度任務。"
+      : "繳交未完成，請稍後再按一次「確認繳交作品」。" };
+    const work = cleanWork(id, result.data);
+    if (!work) return { ok: false, reason: "read-failed", message: "繳交結果無法確認，請再按一次「確認繳交作品」。" };
+    updateGroupCache(group.sessionId, (saved) => { saved.chromaWork = work; });
+    return { ok: true, existing: Boolean(result.existing), work };
+  }
+
+  // 讀取本組這一輪已繳交的作品（換 iPad、重新登記都從雲端讀回）；沒有作品時回傳 null，讀不到時拋出錯誤。
+  async function readChromaWork() {
+    const group = currentGroup();
+    if (!group || isTeacherPreview()) return null;
+    const { id } = workMeta(group);
+    if (group.chromaWork?.id === id) return group.chromaWork;
+    const work = cleanWork(id, await backend.readChromaWork(group, id));
+    if (work) updateGroupCache(group.sessionId, (saved) => { saved.chromaWork = work; });
+    return work;
   }
 
   // 已有進度時，開場動畫與任務引導頁直接帶到接續的頁面：
@@ -769,10 +891,11 @@
         state.l3Passed = n >= 3;
         state.l4Passed = n >= 4;
         if (n >= 4) {
-          // 作品內容不儲存：接續時沒有本次作品可下載，先隱藏下載鍵（當次完成作品時仍可下載）。
+          // 已繳交的作品從雲端讀回後顯示（見 index03 的 loadSubmittedWork）；讀回前先隱藏下載鍵。
           document.getElementById("downloadBtn").hidden = true;
           renderResult();
           showScreen("result");
+          if (typeof loadSubmittedWork === "function") loadSubmittedWork();
         } else {
           updateProgress();
           showScreen(`level${n + 1}`);
@@ -911,6 +1034,12 @@
     record,
     groupProgress: () => groupProgress(),
     saveProgress,
+    CHROMA_WORK,
+    encodeChromaCells,
+    decodeChromaCells,
+    chromaCellColor,
+    submitChromaWork,
+    readChromaWork,
     /* @local-only:start */ records, clearRecords, /* @local-only:end */
   });
 })();

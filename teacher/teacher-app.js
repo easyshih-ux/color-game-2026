@@ -118,7 +118,7 @@ async function refreshYears() {
   years = (await listAcademicYears(client, activeYear)).years;
   if (activeYear && !years.some((item) => item.academicYear === activeYear)) years.unshift({ academicYear: activeYear, status: 'active' });
   $('#activeYearLabel').textContent = activeYear ? `${activeYear} 學年度` : '尚未設定';
-  for (const id of ['#progressYear', '#passwordYear', '#classYear']) {
+  for (const id of ['#progressYear', '#passwordYear', '#classYear', '#worksYear']) {
     const select = $(id);
     const previous = select.value;
     select.replaceChildren(...years.map((item) => new Option(`${item.academicYear}${item.academicYear === activeYear ? '（使用中）' : ''}`, item.academicYear)));
@@ -161,11 +161,14 @@ async function loadClasses() {
   classesByYear = new Map();
   const progressClasses = await classesOf($('#progressYear').value);
   $('#progressClass').replaceChildren(...progressClasses.map((item) => new Option(`${item.classId}${item.active ? '' : '（未開放）'}`, item.classId)));
+  const worksClasses = await classesOf($('#worksYear').value);
+  $('#worksClass').replaceChildren(...worksClasses.map((item) => new Option(`${item.classId} 班${item.active ? '' : '（未開放）'}`, item.classId)));
   const passwordClasses = await classesOf($('#passwordYear').value);
   $('#overrideClass').replaceChildren(...passwordClasses.map((item) => new Option(`${item.classId} 班`, item.classId)));
 }
 
 $('#progressYear').addEventListener('change', loadClasses);
+$('#worksYear').addEventListener('change', loadClasses);
 $('#classYear').addEventListener('change', loadClassTable);
 
 $('#createYear').addEventListener('click', async () => {
@@ -574,6 +577,112 @@ $('#exportProgress').addEventListener('click', () => {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 });
+
+// ---- 彩度作品集 ----
+// chromaWorks：每組每一輪（彩度重設次數）一件；色彩以整數 HSL 儲存，畫面與下載圖片都由色彩數據即時重新繪製。
+const WORK = window.ColorLearning.CHROMA_WORK;
+const safeName = (text) => String(text).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 80);
+let openWork = null;
+
+function workThumb(cells) {
+  const grid = Object.assign(document.createElement('div'), { className: 'work-thumb' });
+  grid.style.gridTemplateColumns = `repeat(${WORK.cols}, 1fr)`;
+  grid.append(...cells.map((value) => {
+    const span = document.createElement('span');
+    span.style.background = window.ColorLearning.chromaCellColor(value);
+    return span;
+  }));
+  return grid;
+}
+
+async function loadWorks() {
+  const year = $('#worksYear').value;
+  const classId = $('#worksClass').value;
+  $('#worksGrid').replaceChildren();
+  if (!year || !classId) return;
+  setMessage('#worksMessage', '讀取中…', true);
+  try {
+    const snapshot = await client.getDocs(client.query(client.collection(client.db, 'chromaWorks'),
+      client.where('academicYear', '==', year), client.where('classId', '==', classId)));
+    const works = snapshot.docs.map((item) => ({ id: item.id, data: item.data(), cells: window.ColorLearning.decodeChromaCells(item.data().cells) }))
+      .filter((item) => item.cells);
+    // 同一組有多個版本（教師重設彩度後重新繳交）時，重設次數最大的是最新版。
+    const latest = new Map();
+    works.forEach((item) => {
+      const best = latest.get(item.data.groupId);
+      if (!best || item.data.chromaReset > best.data.chromaReset) latest.set(item.data.groupId, item);
+    });
+    const versions = (groupId) => works.filter((item) => item.data.groupId === groupId).length;
+    works.sort((a, b) => (a.data.seats || []).join(',').localeCompare((b.data.seats || []).join(','), 'en', { numeric: true })
+      || b.data.chromaReset - a.data.chromaReset);
+    $('#worksGrid').replaceChildren(...works.map((item) => {
+      const isLatest = latest.get(item.data.groupId) === item;
+      const many = versions(item.data.groupId) > 1;
+      const card = Object.assign(document.createElement('button'), { type: 'button', className: `work-card${isLatest ? '' : ' older'}` });
+      card.append(workThumb(item.cells));
+      card.append(Object.assign(document.createElement('strong'), { textContent: item.data.title }));
+      card.append(Object.assign(document.createElement('span'), { textContent: `${seatText(item.data.seats)} 號` }));
+      card.append(Object.assign(document.createElement('small'), { textContent: `繳交時間：${timeText(item.data.submittedAt)}` }));
+      if (many) card.append(Object.assign(document.createElement('span'), { className: 'work-tag', textContent: isLatest ? `最新版（第 ${item.data.chromaReset + 1} 次繳交）` : `重設前作品（第 ${item.data.chromaReset + 1} 次繳交）` }));
+      card.addEventListener('click', () => showWork(item, year));
+      return card;
+    }));
+    const groups = latest.size;
+    setMessage('#worksMessage', works.length
+      ? `${year} 學年度 ${classId} 班：已繳交 ${groups} 組作品${works.length > groups ? `（另有 ${works.length - groups} 件重設前的作品）` : ''}。`
+      : `${year} 學年度 ${classId} 班目前沒有已繳交的作品。`, true);
+  } catch (error) {
+    setMessage('#worksMessage', errorText(error));
+  }
+}
+
+function showWork(item, year) {
+  openWork = { ...item, year };
+  $('#workDialogTitle').textContent = item.data.title;
+  $('#workDialogMeta').textContent = `${year} 學年度 ${item.data.classId} 班 ${seatText(item.data.seats)} 號｜繳交時間：${timeText(item.data.submittedAt)}`;
+  $('#workDialogGrid').replaceChildren(...workThumb(item.cells).children);
+  $('#workDialog').showModal();
+}
+
+// 下載圖片：依儲存的色彩數據在瀏覽器重新繪製（不需要另外存放圖片）。
+function downloadWork(item) {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 1060 });
+  const ctx = canvas.getContext('2d');
+  const font = '"Microsoft JhengHei", "Noto Sans TC", sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `bold 60px ${font}`;
+  ctx.fillText(item.data.title, 800, 100);
+  ctx.fillStyle = '#475569';
+  ctx.font = `32px ${font}`;
+  ctx.fillText(`${item.year} 學年度 ${item.data.classId} 班 ${seatText(item.data.seats)} 號`, 800, 156);
+  const size = 168;
+  const gap = 12;
+  const startX = (1600 - (WORK.cols * size + (WORK.cols - 1) * gap)) / 2;
+  item.cells.forEach((value, index) => {
+    const x = startX + (index % WORK.cols) * (size + gap);
+    const y = 210 + Math.floor(index / WORK.cols) * (size + gap);
+    ctx.fillStyle = window.ColorLearning.chromaCellColor(value);
+    ctx.fillRect(x, y, size, size);
+  });
+  ctx.fillStyle = '#64748b';
+  ctx.font = `24px ${font}`;
+  ctx.fillText(`第三道封印｜彩度 第四關作品　繳交時間：${timeText(item.data.submittedAt)}`, 800, 1010);
+  const link = Object.assign(document.createElement('a'), {
+    href: canvas.toDataURL('image/png'),
+    download: `${safeName(`${item.year}學年度_${item.data.classId}班_${seatText(item.data.seats).replace(/、/g, '-')}號_${item.data.title}`)}.png`
+  });
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+$('#loadWorks').addEventListener('click', loadWorks);
+$('#workClose').addEventListener('click', () => $('#workDialog').close());
+$('#workDownload').addEventListener('click', () => { if (openWork) downloadWork(openWork); });
+$('#workDialog').addEventListener('click', (event) => { if (event.target === $('#workDialog')) $('#workDialog').close(); });
 
 // ---- 教師審核（管理員） ----
 async function loadReview() {

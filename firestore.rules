@@ -719,6 +719,9 @@ service cloud.firestore {
         && groupProgressFieldOk('hue', 6, 'hue', changed, sid)
         && groupProgressFieldOk('brightness', 4, 'brightness', changed, sid)
         && groupProgressFieldOk('chroma', 4, 'chroma', changed, sid)
+        // 彩度第 4 關（chroma = 4）須先繳交本輪作品：作品未儲存就不能記為完成。
+        && (!('chroma' in changed) || d.chroma < 4
+          || exists(/databases/$(database)/documents/chromaWorks/$(progressId + '_r' + string(d.get('chromaReset', 0)))))
         && groupProgressFieldOk('huePassword', 1, 'hue', changed, sid)
         && groupProgressFieldOk('brightnessPassword', 1, 'brightness', changed, sid)
         && groupProgressFieldOk('chromaPassword', 1, 'chroma', changed, sid);
@@ -762,6 +765,65 @@ service cloud.firestore {
       allow update: if (isAnonymousStudent() && hasValidGroupProgressWrite(progressId))
         || (isStaff() && hasValidGroupProgressReset());
       allow delete: if false;
+    }
+
+    // ---- 彩度第 4 關作品：每組（同一組員組合）每一輪（彩度重設次數）一件，只能新增，不能修改或刪除 ----
+    // 文件編號＝小組進度編號 + '_r' + 彩度重設次數，例如 115-705-1_115-705-2_r0。
+    // 教師重設彩度後，重設次數加 1，重新完成的作品是新的一件；原作品保留。
+    // cells：32 格（列 × 8 + 欄），每格 9 位數字＝色相 000～360、彩度 000～100、明度 020～090。
+    function chromaWorkFields() {
+      return ['academicYear', 'classId', 'seats', 'memberKeys', 'groupId', 'title', 'cells', 'cols', 'rows',
+        'layout', 'formatVersion', 'chromaReset', 'sessionId', 'submittedAt'];
+    }
+
+    function chromaCellPattern() {
+      return '((3[0-5][0-9]|360|[0-2][0-9][0-9])(100|0[0-9][0-9])(0[2-8][0-9]|090)){32}';
+    }
+
+    function chromaWorkEpoch(groupId) {
+      let path = /databases/$(database)/documents/groupProgress/$(groupId);
+      return exists(path) ? get(path).data.get('chromaReset', 0) : 0;
+    }
+
+    function hasValidChromaWork(workId) {
+      let d = request.resource.data;
+      let device = get(/databases/$(database)/documents/deviceSessions/$(request.auth.uid)).data;
+      let sid = device.currentSessionId;
+      let session = get(/databases/$(database)/documents/groupSessions/$(sid)).data;
+      return sid != ''
+        && session.uid == request.auth.uid
+        && d.keys().hasOnly(chromaWorkFields())
+        && d.keys().hasAll(chromaWorkFields())
+        && d.sessionId == sid
+        && d.memberKeys == device.memberKeys
+        && d.memberKeys == session.memberKeys
+        && d.seats == session.seats
+        && d.academicYear == session.academicYear
+        && d.classId == session.classId
+        && d.groupId == d.memberKeys.join('_')
+        && d.chromaReset is int
+        && d.chromaReset == chromaWorkEpoch(d.groupId)
+        && workId == d.groupId + '_r' + string(d.chromaReset)
+        && d.title is string
+        && d.title.size() >= 2
+        && d.title.size() <= 40
+        && d.cells is string
+        && d.cells.size() == 288
+        && d.cells.matches(chromaCellPattern())
+        && d.cols == 8
+        && d.rows == 4
+        && d.layout == 'row-major'
+        && d.formatVersion == 1
+        && d.submittedAt == request.time
+        && hasUnlock(sid, 'chroma');
+    }
+
+    match /chromaWorks/{workId} {
+      // 學生只能讀本組（這台平板目前登記的組員）的作品；尚未繳交時（文件不存在）也可讀取，結果為「沒有作品」。
+      allow get: if isStaff() || (isAnonymousStudent() && (resource == null || isCurrentGroup(resource.data.memberKeys)));
+      allow list: if isStaff();
+      allow create: if isAnonymousStudent() && hasValidChromaWork(workId);
+      allow update, delete: if false;
     }
 
     match /{document=**} {

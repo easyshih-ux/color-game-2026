@@ -669,6 +669,101 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ---- 小組進度續接：各任務已完成到第幾個小關卡（同一組員組合共用一份；不含作答內容）----
+    // 文件編號＝組員學生代碼（座號由小到大）以「_」連接，例如 115-705-1_115-705-2。
+    // 學生身分是匿名登入＋自行登記座號，並非已驗證的真實身分，因此規則只做以下限制：
+    //   1. 只能讀寫「這台平板目前登記的組員」那一份進度（與 deviceSessions 的組員完全相同）。
+    //   2. 寫入某任務的進度前，本次登記必須已在伺服器端通過該任務密碼（taskUnlocks）。
+    //   3. 關數只能增加、不能超過該任務的小關卡數；學生不能刪除或倒退進度。
+    // 一個進度欄位：有改變時須為 1～max 的整數、比原值大，且這次登記已通過該任務密碼。
+    function groupProgressFieldOk(field, max, stage, changed, sessionId) {
+      let d = request.resource.data;
+      return !(field in changed) || (
+        d[field] is int
+        && d[field] >= 1
+        && d[field] <= max
+        && (resource == null || d[field] > resource.data.get(field, 0))
+        && hasUnlock(sessionId, stage)
+      );
+    }
+
+    function hasValidGroupProgressWrite(progressId) {
+      let d = request.resource.data;
+      let device = get(/databases/$(database)/documents/deviceSessions/$(request.auth.uid)).data;
+      let session = get(/databases/$(database)/documents/groupSessions/$(device.currentSessionId)).data;
+      let changed = resource == null ? d.keys().toSet() : d.diff(resource.data).affectedKeys();
+      let sid = device.currentSessionId;
+      return sid != ''
+        && session.uid == request.auth.uid
+        && d.keys().hasOnly(['academicYear', 'classId', 'seats', 'memberKeys', 'updatedAt',
+          'hue', 'brightness', 'chroma', 'huePassword', 'brightnessPassword', 'chromaPassword',
+          'hueReset', 'brightnessReset', 'chromaReset', 'resetBy', 'resetAt'])
+        && d.keys().hasAll(['academicYear', 'classId', 'seats', 'memberKeys', 'updatedAt'])
+        // 重設次數（教師重設時加 1）只有教師能改；學生寫入會帶上登記時讀到的次數，
+        // 舊平板的快取或離線待送資料帶的是重設前的次數，會被拒絕，已重設的進度不會被恢復。
+        && (resource == null
+          ? (d.get('hueReset', 0) == 0 && d.get('brightnessReset', 0) == 0 && d.get('chromaReset', 0) == 0 && !('resetBy' in d) && !('resetAt' in d))
+          : (changed.hasOnly(['hue', 'brightness', 'chroma', 'huePassword', 'brightnessPassword', 'chromaPassword', 'updatedAt',
+              'hueReset', 'brightnessReset', 'chromaReset'])
+            && d.get('hueReset', 0) == resource.data.get('hueReset', 0)
+            && d.get('brightnessReset', 0) == resource.data.get('brightnessReset', 0)
+            && d.get('chromaReset', 0) == resource.data.get('chromaReset', 0)))
+        && changed.hasAny(['hue', 'brightness', 'chroma', 'huePassword', 'brightnessPassword', 'chromaPassword'])
+        && d.memberKeys == device.memberKeys
+        && d.memberKeys == session.memberKeys
+        && d.seats == session.seats
+        && progressId == d.memberKeys.join('_')
+        && d.academicYear == session.academicYear
+        && d.classId == session.classId
+        && d.updatedAt == request.time
+        && groupProgressFieldOk('hue', 6, 'hue', changed, sid)
+        && groupProgressFieldOk('brightness', 4, 'brightness', changed, sid)
+        && groupProgressFieldOk('chroma', 4, 'chroma', changed, sid)
+        && groupProgressFieldOk('huePassword', 1, 'hue', changed, sid)
+        && groupProgressFieldOk('brightnessPassword', 1, 'brightness', changed, sid)
+        && groupProgressFieldOk('chromaPassword', 1, 'chroma', changed, sid);
+    }
+
+    // 教師重設一個任務：該任務的小關卡與驗收第 1 段歸零，重設次數加 1；未重設的任務不能變動。
+    function groupProgressUnitResetOk(unit) {
+      let d = request.resource.data;
+      let old = resource.data;
+      let pw = unit + 'Password';
+      let counter = unit + 'Reset';
+      return (d.get(counter, 0) == old.get(counter, 0) && d.get(unit, 0) == old.get(unit, 0) && d.get(pw, 0) == old.get(pw, 0))
+        || (d.get(counter, 0) == old.get(counter, 0) + 1 && d.get(unit, -1) == 0 && d.get(pw, -1) == 0);
+    }
+
+    function hasValidGroupProgressReset() {
+      let d = request.resource.data;
+      let changed = d.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['hue', 'brightness', 'chroma', 'huePassword', 'brightnessPassword', 'chromaPassword', 'updatedAt',
+          'hueReset', 'brightnessReset', 'chromaReset', 'resetBy', 'resetAt'])
+        && changed.hasAny(['hueReset', 'brightnessReset', 'chromaReset'])
+        && d.resetBy == request.auth.uid
+        && d.resetAt == request.time
+        && d.updatedAt == request.time
+        && groupProgressUnitResetOk('hue')
+        && groupProgressUnitResetOk('brightness')
+        && groupProgressUnitResetOk('chroma');
+    }
+
+    function isCurrentGroup(memberKeys) {
+      let device = get(/databases/$(database)/documents/deviceSessions/$(request.auth.uid)).data;
+      return device.currentSessionId != '' && memberKeys == device.memberKeys;
+    }
+
+    match /groupProgress/{progressId} {
+      // 尚未有進度時（文件不存在）也可以讀取，結果為「沒有進度」。
+      allow get: if isStaff() || (isAnonymousStudent() && (resource == null || isCurrentGroup(resource.data.memberKeys)));
+      allow list: if isStaff();
+      allow create: if isAnonymousStudent() && hasValidGroupProgressWrite(progressId);
+      // 學生只能推進本組進度；教師（含管理員）只能重設，不能推進、不能刪除。
+      allow update: if (isAnonymousStudent() && hasValidGroupProgressWrite(progressId))
+        || (isStaff() && hasValidGroupProgressReset());
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

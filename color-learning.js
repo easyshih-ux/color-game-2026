@@ -5,6 +5,7 @@
 //   2. 任務密碼：三道封印各自需要老師設定的開啟密碼；通過後只對「目前這一組」有效。
 //   3. 進入檢查：未登記組員或未輸入該任務密碼，直接打開單元網址會被帶回首頁。
 //   4. 學習紀錄：開始學習（start）、教材學習完成（materialDone）、遊戲闖關完成（gameDone）。
+//   5. 小組進度續接：各任務完成到第幾個小關卡（groupProgress），同一組員組合下次登記可從未完成的小關卡接續。
 //
 // 身分規則沿用「形式原理視覺實驗室」：學年度＋三位數班級＋座號，studentKey = 學年度-班級-座號。
 //
@@ -24,6 +25,7 @@
     unlocks: "colorGame2.taskUnlocks.v1",
     /* @local-only:start */ records: "colorGame2.mockRecords.v1", /* @local-only:end */
     teacherPreview: "colorGame2.teacherPreview.v1",
+    /* @local-only:start */ mockProgress: "colorGame2.mockGroupProgress.v1", /* @local-only:end */
     /* @local-only:start */ backendOverride: "colorGame2.backendMode" /* @local-only:end */
   });
 
@@ -63,6 +65,42 @@
     "elements-password.html": { unit: "elements", requires: "chroma" }
   });
   const TEACHER_URL_PARAMS = ["teacherStep", "teacherLevel"];
+
+  // 小組進度續接：每個任務只記「已完成到第幾個小關卡」（小關卡須依序完成），不記逐題作答與作品內容。
+  //   hue／brightness／chroma：教材遊戲頁（index01／02／03）完成的小關卡數；
+  //   …Password：驗收頁第 1 段是否通過（1＝下次直接從第 2 段開始）。
+  // 同一組員組合（座號由小到大，不分登記順序、日期與 iPad）共用一份進度；不同組合各自獨立，不互相繼承。
+  // 與個人學習紀錄（studentProgress）分開；教師後台的四種學習狀態不受影響。
+  const PROGRESS_FIELDS = Object.freeze({ hue: 6, brightness: 4, chroma: 4, huePassword: 1, brightnessPassword: 1, chromaPassword: 1 });
+  const PROGRESS_UNITS = Object.freeze({
+    hue: { game: "index01.html", password: "hue-password.html" },
+    brightness: { game: "index02.html", password: "brightness-password.html" },
+    chroma: { game: "index03.html", password: "chroma-password.html" }
+  });
+  const progressId = (group) => group.memberKeys.join("_");
+  // 進度欄位所屬的任務（驗收第 1 段與該任務一起重設）。
+  const PROGRESS_UNIT_OF = Object.freeze({ hue: "hue", brightness: "brightness", chroma: "chroma", huePassword: "hue", brightnessPassword: "brightness", chromaPassword: "chroma" });
+  // 重設次數：教師在後台重設某任務時加 1。學生寫入時一併帶上登記時讀到的次數；
+  // 次數不同（例如舊平板的快取或離線待送資料）會被規則拒絕，已重設的進度不會被舊資料恢復。
+  // 三屬性綜合挑戰只有 1 題認證碼，沒有小關卡續接，不在小組進度內；重設彩度不影響綜合挑戰（個人紀錄亦不變）。
+  function cleanEpochs(data) {
+    const out = {};
+    Object.keys(PROGRESS_UNITS).forEach((unit) => {
+      const value = Number(data?.[unit + "Reset"]);
+      out[unit] = Number.isInteger(value) && value > 0 ? value : 0;
+    });
+    return out;
+  }
+
+  // 只留下合法的欄位與數值（雲端或本機資料異常時從頭開始）。
+  function cleanProgress(data) {
+    const out = {};
+    Object.entries(PROGRESS_FIELDS).forEach(([field, max]) => {
+      const value = Number(data?.[field]);
+      if (Number.isInteger(value) && value > 0) out[field] = Math.min(value, max);
+    });
+    return out;
+  }
 
   // ---- 小工具 ----
   function readJson(key, fallback, storage = window.localStorage) {
@@ -158,11 +196,25 @@
     async loadConfig() {
       return { academicYear: MOCK_CONFIG.academicYear, classes: MOCK_CONFIG.classes };
     },
-    async startSession() {
-      return { sessionId: randomId(), recorded: {} };
+    async startSession(group) {
+      const saved = readJson(STORAGE.mockProgress, {})[progressId(group)];
+      return { sessionId: randomId(), recorded: {}, progress: cleanProgress(saved), epochs: cleanEpochs(saved) };
+    },
+    async readProgress(group) {
+      const saved = readJson(STORAGE.mockProgress, {})[progressId(group)];
+      return { progress: cleanProgress(saved), epochs: cleanEpochs(saved) };
     },
     async endSession() {},
     async activeElsewhere() { return []; },
+    async writeProgress(group, field, value, epoch) {
+      const all = readJson(STORAGE.mockProgress, {});
+      const id = progressId(group);
+      const unit = PROGRESS_UNIT_OF[field];
+      if (cleanEpochs(all[id])[unit] !== epoch) return { ok: false, reason: "reset" };
+      all[id] = { ...(all[id] || {}), [field]: Math.max(value, Number(all[id]?.[field]) || 0) };
+      writeJson(STORAGE.mockProgress, all);
+      return { ok: true };
+    },
     async verifyTaskPassword(stage, group, password) {
       if (String(password).trim() !== MOCK_CONFIG.taskPasswords[stage]) {
         return { success: true, valid: false, message: "任務密碼不正確，請再確認老師公布的密碼。" };
@@ -276,7 +328,31 @@
         recorded[key] = snapshot.exists() ? Object.keys(snapshot.data()).filter((name) => name.endsWith("At") && name !== "lastActiveAt").map((name) => name.slice(0, -2)) : [];
       }));
       const lastAttemptAt = existing.exists() && existing.data().lastAttemptAt ? existing.data().lastAttemptAt.toMillis() : Date.now();
-      return { sessionId, recorded, lastAttemptAt };
+      // 同一組員組合的小組進度（換 iPad、隔週上課也從雲端讀回）；讀不到時從頭開始，不影響登記。
+      let progress = {};
+      let epochs = cleanEpochs(null);
+      try {
+        ({ progress, epochs } = await firebaseBackend.readProgress(group));
+      } catch (error) {
+        /* 讀不到小組進度時從第一關開始 */
+      }
+      return { sessionId, recorded, lastAttemptAt, progress, epochs };
+    },
+    async readProgress(group) {
+      const { db, fs } = await firebaseClient();
+      const snapshot = await withTimeout(fs.getDocFromServer(fs.doc(db, "groupProgress", progressId(group))), 8000, "連線逾時");
+      const data = snapshot.exists() ? snapshot.data() : null;
+      return { progress: cleanProgress(data), epochs: cleanEpochs(data) };
+    },
+    // 每完成一個小關卡就寫入（只增不減）。離線時先存在這台平板，恢復連線後依序補送；
+    // 規則會檢查這台平板目前登記的組員與本組相同，且已通過該任務密碼，因此不會寫到下一組。
+    async writeProgress(group, field, value, epoch) {
+      const { db, fs } = await firebaseClient();
+      await fs.setDoc(fs.doc(db, "groupProgress", progressId(group)), {
+        academicYear: group.academicYear, classId: group.classId, seats: group.seats, memberKeys: group.memberKeys,
+        [field]: value, [PROGRESS_UNIT_OF[field] + "Reset"]: epoch, updatedAt: fs.serverTimestamp()
+      }, { merge: true });
+      return { ok: true };
     },
     async endSession(group) {
       if (!group?.sessionId) return;
@@ -295,13 +371,15 @@
     },
     // 登記前檢查：哪些組員已在其他平板登記、尚未結束使用，且在提醒時間內。讀不到時不提醒。
     async activeElsewhere(group) {
-      const { db, fs } = await firebaseClient();
+      const { auth, db, fs } = await firebaseClient();
+      const uid = auth.currentUser?.uid;
       const found = await Promise.all(group.memberKeys.map(async (key, index) => {
         try {
           const snapshot = await withTimeout(fs.getDocFromServer(fs.doc(db, "activeMembers", key)), 5000, "連線逾時");
           const data = snapshot.exists() ? snapshot.data() : null;
           const minutes = data && data.startedAt ? Math.floor((Date.now() - data.startedAt.toMillis()) / 60000) : null;
-          return data && data.ended === false && minutes !== null && minutes * 60000 < ACTIVE_REMIND_MS
+          // 同一台平板（同一個匿名身分）剛結束使用又重新登記：結束標記可能尚未送達，不算「在其他平板使用中」。
+          return data && data.ended === false && data.uid !== uid && minutes !== null && minutes * 60000 < ACTIVE_REMIND_MS
             ? { seat: group.seats[index], minutes: Math.max(0, minutes) } : null;
         } catch (error) {
           return null;
@@ -412,7 +490,9 @@
     async endSession() {},
     async activeElsewhere() { return []; },
     async verifyTaskPassword() { return { success: false, valid: false, message: "網站尚未完成雲端設定，請告訴老師。" }; },
-    async writeCheckpoint() { return { ok: false }; }
+    async writeCheckpoint() { return { ok: false }; },
+    async writeProgress() { return { ok: false }; },
+    async readProgress() { return { progress: {}, epochs: cleanEpochs(null) }; }
   };
 
   /* @local-only:start */
@@ -493,7 +573,7 @@
   async function signIn(group) {
     if (!group || !createGroup(group.classId, group.seats)) return null;
     const session = await backend.startSession(group);
-    const saved = { ...group, sessionId: session.sessionId, recorded: session.recorded || {}, sent: [],
+    const saved = { ...group, sessionId: session.sessionId, recorded: session.recorded || {}, progress: cleanProgress(session.progress), progressEpoch: cleanEpochs(session.epochs), sent: [],
       backend: backend.mode, signedInAt: new Date().toISOString() };
     writeJson(STORAGE.group, saved);
     removeKey(STORAGE.unlocks);
@@ -537,7 +617,31 @@
     if (!group || group.classId !== String(classId)) {
       return { success: false, valid: false, message: "請先登記組員。" };
     }
-    return backend.verifyTaskPassword(stage, group, password);
+    const result = await backend.verifyTaskPassword(stage, group, password);
+    if (result?.valid) await refreshProgress(group);
+    return result;
+  }
+
+  // 每次通過任務密碼進入任務時，重新讀取雲端小組進度：教師在後台重設後，仍登記中的平板也會從正確的關卡開始。
+  // 重設次數相同時保留較多的關數（本機可能有尚未送達的進度）；重設次數改變時以雲端為準。讀不到時沿用本機資料。
+  async function refreshProgress(group) {
+    try {
+      const cloud = await backend.readProgress(group);
+      updateGroupCache(group.sessionId, (saved) => {
+        const localEpochs = saved.progressEpoch || {};
+        const local = cleanProgress(saved.progress);
+        const merged = {};
+        Object.keys(PROGRESS_FIELDS).forEach((field) => {
+          const unit = PROGRESS_UNIT_OF[field];
+          const value = cloud.epochs[unit] === (Number(localEpochs[unit]) || 0) ? Math.max(local[field] || 0, cloud.progress[field] || 0) : (cloud.progress[field] || 0);
+          if (value > 0) merged[field] = value;
+        });
+        saved.progress = merged;
+        saved.progressEpoch = cloud.epochs;
+      });
+    } catch (error) {
+      /* 讀不到時沿用這台平板上的進度 */
+    }
   }
 
   // ---- 教師預覽：只有通過教師驗證的教師截點頁可以開啟；不檢查任務密碼、不寫入學生紀錄 ----
@@ -551,6 +655,34 @@
 
   function disableTeacherPreview() {
     removeKey(STORAGE.teacherPreview, window.sessionStorage);
+  }
+
+  // ---- 小組進度：讀取與儲存（教師預覽與未登記身分時不讀寫）----
+  function groupProgress(group = currentGroup()) {
+    return group && !isTeacherPreview() ? cleanProgress(group.progress) : {};
+  }
+
+  // 完成小關卡時呼叫：先更新這台平板，再寫入雲端；只會增加，不會倒退。
+  function saveProgress(field, value) {
+    const group = currentGroup();
+    if (!group || isTeacherPreview() || !(field in PROGRESS_FIELDS)) return Promise.resolve({ ok: false, reason: "skipped" });
+    const next = Math.min(PROGRESS_FIELDS[field], Math.floor(Number(value)));
+    if (!(next > (cleanProgress(group.progress)[field] || 0))) return Promise.resolve({ ok: true, reason: "unchanged" });
+    updateGroupCache(group.sessionId, (saved) => { saved.progress = { ...cleanProgress(saved.progress), [field]: next }; });
+    const epoch = Number(group.progressEpoch?.[PROGRESS_UNIT_OF[field]]) || 0;
+    return backend.writeProgress(group, field, next, epoch).catch((error) => ({ ok: false, reason: error?.code || "write-failed" }));
+  }
+
+  // 已有進度時，開場動畫與任務引導頁直接帶到接續的頁面：
+  // 教材遊戲未完成 → 遊戲頁（從第一個未完成的小關卡開始）；教材遊戲已完成但尚未闖關完成 → 驗收頁；全部完成 → 遊戲頁完成畫面。
+  const INTRO_PAGES = ["opening.html", "hue-intro.html", "brightness-intro.html", "chroma-intro.html"];
+  function resumeTarget(group, unit) {
+    const routes = PROGRESS_UNITS[unit];
+    const progress = groupProgress(group);
+    if (!routes || !(progress[unit] > 0 || progress[unit + "Password"] > 0)) return null;
+    if ((progress[unit] || 0) < PROGRESS_FIELDS[unit]) return routes.game;
+    const gameDone = group.memberKeys.every((key) => (group.recorded?.[key] || []).includes(unit + CHECKPOINT_SUFFIX.gameDone));
+    return gameDone ? routes.game : routes.password;
   }
 
   // ---- 學習紀錄：同一組同一個紀錄點只送一次；教師預覽與未登記身分時不記錄 ----
@@ -586,6 +718,96 @@
 
   // ---- 頁面進入檢查 ----
   const pageName = decodeURIComponent(window.location.pathname.split("/").pop() || "index.html");
+  // 各頁小關卡的讀取與恢復（不修改頁面檔）：直接使用各頁原有的狀態變數與畫面函式，做法與各頁的教師截點相同。
+  //   done()：目前已依序完成幾個小關卡；restore(n)：把前 n 個小關卡設為完成，停在第一個未完成的小關卡（全部完成時顯示完成畫面）。
+  // 注意：以下名稱（completed、unlockedStep、completedLevels、state、stage…）是各頁自己的變數與函式，頁面改名時須一併更新。
+  const leadingDone = (flags) => { let n = 0; while (n < flags.length && flags[n]) n++; return n; };
+  const passwordAdapter = (field) => ({
+    field,
+    done: () => (stage >= 2 ? 1 : 0),
+    restore: (n) => {
+      if (n < 1) return;
+      rewardPanel.classList.add("hidden");
+      challengePanel.classList.remove("hidden");
+      stage = 2;
+      pickQuestion();
+    }
+  });
+  const PROGRESS_PAGES = {
+    "index01.html": {
+      field: "hue",
+      done: () => leadingDone(completed),
+      restore: (n) => {
+        completed = completed.map((_, index) => index < n);
+        unlockedStep = n;
+        currentStep = n; // 6 = 完成畫面（開鎖密碼與學習驗收鍵）
+        render();
+      }
+    },
+    "index02.html": {
+      field: "brightness",
+      done: () => leadingDone([0, 1, 2, 3].map((index) => completedLevels.has(index))),
+      restore: (n) => {
+        for (let index = 0; index < n; index++) completedLevels.add(index);
+        for (let index = 0; index <= Math.min(n, levels.length - 1); index++) unlockedLevels.add(index);
+        if (n >= levels.length) {
+          currentLevelIndex = 0;
+          renderLevel();
+          showUnlockOverlay(); // 四關都完成：顯示開鎖密碼與「前往學習驗收」
+        } else {
+          currentLevelIndex = n;
+          renderLevel();
+        }
+      }
+    },
+    "index03.html": {
+      field: "chroma",
+      done: () => leadingDone([state.l1Passed, state.l2Passed, state.l3Passed, state.l4Passed]),
+      restore: (n) => {
+        state.l1Passed = n >= 1;
+        state.l2Passed = n >= 2;
+        state.l3Passed = n >= 3;
+        state.l4Passed = n >= 4;
+        if (n >= 4) {
+          // 作品內容不儲存：接續時沒有本次作品可下載，先隱藏下載鍵（當次完成作品時仍可下載）。
+          document.getElementById("downloadBtn").hidden = true;
+          renderResult();
+          showScreen("result");
+        } else {
+          updateProgress();
+          showScreen(`level${n + 1}`);
+        }
+      }
+    },
+    "hue-password.html": passwordAdapter("huePassword"),
+    "brightness-password.html": passwordAdapter("brightnessPassword"),
+    "chroma-password.html": passwordAdapter("chromaPassword")
+  };
+
+  function resumeProgress(adapter) {
+    try {
+      const saved = groupProgress()[adapter.field] || 0;
+      if (saved > 0 && saved > adapter.done()) adapter.restore(saved);
+    } catch (error) {
+      console.warn("小組進度恢復失敗，從第一關開始。", error);
+    }
+    // 每完成一個小關卡就儲存：觀察頁面變化，已完成的關數增加時寫入（不必等到按 HOME）。
+    let queued = false;
+    const check = () => {
+      queued = false;
+      try {
+        const done = adapter.done();
+        if (done > (groupProgress()[adapter.field] || 0)) saveProgress(adapter.field, done);
+      } catch (error) {
+        /* 頁面尚未準備好時略過 */
+      }
+    };
+    new MutationObserver(() => {
+      if (!queued) { queued = true; window.setTimeout(check, 50); }
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    check();
+  }
+
   // 顯示 HOME 鍵的頁面（允許清單）：學生實際學習、遊戲操作及闖關驗收的 7 個頁面，說明見下方 mountHomeButton。
   const HOME_PAGES = ["index01.html", "index02.html", "index03.html", "hue-password.html", "brightness-password.html", "chroma-password.html", "elements-password.html"];
 
@@ -622,17 +844,23 @@
     if (!currentGroup() || !isUnlocked(page.requires)) {
       window.location.replace("index.html");
     } else {
-      if (backend.mode !== "mock") firebaseClient().catch(() => {}); // 啟動後自動補送上一頁尚未送出的紀錄
-      if (page.start) record(page.unit, "start");
-      if (HOME_PAGES.includes(pageName)) {
-        if (document.body) mountHomeButton(); else document.addEventListener("DOMContentLoaded", mountHomeButton, { once: true });
+      const resumeTo = INTRO_PAGES.includes(pageName) ? resumeTarget(currentGroup(), page.unit) : null;
+      if (resumeTo) {
+        window.location.replace(resumeTo);
+      } else {
+        if (backend.mode !== "mock") firebaseClient().catch(() => {}); // 啟動後自動補送上一頁尚未送出的紀錄
+        if (page.start) record(page.unit, "start");
+        if (HOME_PAGES.includes(pageName)) {
+          if (document.body) mountHomeButton(); else document.addEventListener("DOMContentLoaded", mountHomeButton, { once: true });
+        }
+        if (PROGRESS_PAGES[pageName]) document.addEventListener("DOMContentLoaded", () => resumeProgress(PROGRESS_PAGES[pageName]), { once: true });
       }
     }
   }
 
   // HOME 鍵（右上角）只出現在學生實際學習、遊戲操作及闖關驗收的 7 個頁面（允許清單）；開場動畫與任務引導頁不顯示。
   // 按下後返回任務首頁，保留目前組員身分與已通過的任務密碼，不寫入任何紀錄；更換組員與結束使用統一在任務首頁操作。
-  // 離開這些頁面後作答進度不會保留，因此先確認，避免誤觸。各頁下方已有學習驗收鍵與作答按鈕，因此放在右上角；
+  // 已完成的小關卡會保留，尚未完成的小關卡離開後需重新操作，因此先確認，避免誤觸。各頁下方已有學習驗收鍵與作答按鈕，因此放在右上角；
   // 層級低於各頁過關提示視窗（z-index 9999）。
   function mountHomeButton() {
     if (document.querySelector("#cg2HomeButton")) return;
@@ -643,7 +871,7 @@
     home.setAttribute("aria-label", "返回任務首頁");
     home.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5h4v5"/></svg><span>HOME</span>';
     home.onclick = () => {
-      if (!window.confirm("要返回任務首頁嗎？\n這一頁目前的作答進度不會保留，已取得的學習紀錄仍會保留。")) return;
+      if (!window.confirm("確定返回任務首頁？已完成的關卡會保留，尚未完成的關卡下次需重新操作。")) return;
       window.location.href = "index.html";
     };
     // 頁面最上方留出 HOME 鍵的高度，開啟頁面時不會蓋住標題與標籤。
@@ -681,6 +909,8 @@
     enableTeacherPreview,
     disableTeacherPreview,
     record,
+    groupProgress: () => groupProgress(),
+    saveProgress,
     /* @local-only:start */ records, clearRecords, /* @local-only:end */
   });
 })();

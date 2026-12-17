@@ -360,6 +360,7 @@ $('#loadProgress').addEventListener('click', async () => {
   const classId = $('#progressClass').value;
   $('#studentDetail').hidden = true;
   $('#sessionTable').hidden = true;
+  $('#resumeSection').hidden = true;
   if (!year || !classId) return setMessage('#progressMessage', '請先選擇學年度及班級。');
   setMessage('#progressMessage', '讀取中…', true);
   try {
@@ -455,12 +456,93 @@ $('#loadSessions').addEventListener('click', async () => {
       return row;
     }));
     $('#sessionTable').hidden = false;
+    await loadResume();
     if (!sessions.length) setMessage('#progressMessage', '這個班級目前沒有小組使用紀錄。');
     else if (flagged) setMessage('#progressMessage', `有 ${flagged} 筆小組歷程與其他組時間重疊（標示 ⚠），可能有學生同時在兩台 iPad 登記；學生紀錄以最先完成的那一組為準。`);
   } catch (error) {
     setMessage('#progressMessage', errorText(error));
   }
 });
+
+// ---- 小組續接進度與重設 ----
+// groupProgress：每組（同一組員組合）完成到第幾個小關卡、驗收頁第 1 段是否通過。
+// 重設：該任務的小關卡與驗收頁第 1 段歸零，重設次數加 1；學生端以舊次數送出的快取或待送資料會被安全規則拒絕。
+const RESUME_UNITS = [['hue', '色相', 6], ['brightness', '明度', 4], ['chroma', '彩度', 4]];
+const RESUME_SCOPE = {
+  hue: '色相（6 個小關卡及色相驗收頁）',
+  brightness: '明度（4 個小關卡及明度驗收頁）',
+  chroma: '彩度（4 個小關卡及彩度驗收頁）',
+  all: '全部任務：色相、明度、彩度（含各驗收頁）'
+};
+const resumeCount = (data, field, max) => {
+  const value = Number(data?.[field]);
+  return Number.isInteger(value) && value > 0 ? Math.min(value, max) : 0;
+};
+
+function resumeCell(data, unit, max) {
+  const td = Object.assign(document.createElement('td'), { className: 'resume-cell' });
+  const done = resumeCount(data, unit, max);
+  td.append(document.createTextNode(`小關卡 ${done}/${max}`));
+  const stage = resumeCount(data, `${unit}Password`, 1) ? '驗收頁：第 1 段已通過' : '驗收頁：第 1 段未通過';
+  td.append(Object.assign(document.createElement('small'), { textContent: stage }));
+  return td;
+}
+
+async function loadResume() {
+  if (!progressContext) return;
+  const { year, classId } = progressContext;
+  const snapshot = await client.getDocs(client.query(client.collection(client.db, 'groupProgress'),
+    client.where('academicYear', '==', year), client.where('classId', '==', classId)));
+  const groups = snapshot.docs.map((item) => ({ id: item.id, data: item.data() }))
+    .sort((a, b) => (a.data.seats || []).join(',').localeCompare((b.data.seats || []).join(','), 'en', { numeric: true }));
+  $('#resumeTable tbody').replaceChildren(...groups.map((group) => {
+    const row = document.createElement('tr');
+    row.append(cell(group.data.classId), cell(`${seatText(group.data.seats)} 號`));
+    RESUME_UNITS.forEach(([unit, , max]) => row.append(resumeCell(group.data, unit, max)));
+    const updated = cell(timeText(group.data.updatedAt));
+    if (group.data.resetAt) updated.append(Object.assign(document.createElement('small'), { textContent: `（${timeText(group.data.resetAt)} 重設）` }));
+    row.append(updated);
+    const actions = Object.assign(document.createElement('div'), { className: 'reset-actions' });
+    [...RESUME_UNITS.map(([unit, label]) => [unit, `重設${label}`]), ['all', '重設全部任務']].forEach(([scope, text]) => {
+      actions.append(button(text, () => resetResume(group, scope), 'danger'));
+    });
+    const td = document.createElement('td');
+    td.append(actions);
+    row.append(td);
+    return row;
+  }));
+  $('#resumeTable').hidden = !groups.length;
+  $('#resumeSection').hidden = false;
+  if (!groups.length) setMessage('#resumeMessage', '這個班級目前沒有小組續接進度。', true);
+  else setMessage('#resumeMessage', `共 ${groups.length} 組有續接進度。`, true);
+}
+
+async function resetResume(group, scope) {
+  const { year } = progressContext;
+  const target = `${year} 學年度 ${group.data.classId} 班 ${seatText(group.data.seats)} 號`;
+  const units = scope === 'all' ? RESUME_UNITS.map(([unit]) => unit) : [scope];
+  const restart = units.map((unit) => RESUME_UNITS.find(([key]) => key === unit)[1]).join('、');
+  if (!window.confirm(`確定重設以下小組的續接進度？\n\n對象：${target}\n任務：${RESUME_SCOPE[scope]}\n\n重設後，這組下次進入${restart}任務會從第 1 關開始。\n不影響：個人學習紀錄、小組使用歷程、其他組別及其他任務。`)) return;
+  try {
+    const ref = client.doc(client.db, 'groupProgress', group.id);
+    await client.runTransaction(client.db, async (transaction) => {
+      const snapshot = await transaction.get(ref);
+      if (!snapshot.exists()) throw new Error('找不到這組的續接進度，請重新載入。');
+      const data = snapshot.data();
+      const update = { resetBy: currentUser.uid, resetAt: client.serverTimestamp(), updatedAt: client.serverTimestamp() };
+      units.forEach((unit) => {
+        update[unit] = 0;
+        update[`${unit}Password`] = 0;
+        update[`${unit}Reset`] = (Number(data[`${unit}Reset`]) || 0) + 1;
+      });
+      transaction.update(ref, update);
+    });
+    await loadResume();
+    setMessage('#resumeMessage', `已重設 ${target} 的${restart}續接進度。`, true);
+  } catch (error) {
+    setMessage('#resumeMessage', errorText(error));
+  }
+}
 
 $('#exportProgress').addEventListener('click', () => {
   if (!progressContext) return;

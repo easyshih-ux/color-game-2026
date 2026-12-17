@@ -88,7 +88,7 @@
     input[type=range]{width:100%;accent-color:var(--ink)}
     .preview{height:78px;border:1px solid #e2e8f0;border-radius:24px;margin-top:10px}
     .grid-wrap{background:#fff;border-radius:28px;padding:8px;box-shadow:inset 0 2px 12px rgba(15,23,42,.08)}
-    .color-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+    .color-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
     .cell{aspect-ratio:1/1;border-radius:12px;border:1px solid #e2e8f0;cursor:pointer;transition:.15s;background:#fff}
     .cell:hover{transform:translateY(-2px);box-shadow:0 8px 14px rgba(15,23,42,.12)}
     .cell.selected{border:2px solid var(--ink);box-shadow:0 0 0 3px #cbd5e1}
@@ -899,7 +899,7 @@
         <div>
           <div class="pill">第四關｜色彩能量調整師</div>
           <h2>完成彩度格子配色作品</h2>
-          <p>點選任一格，再調整色相、彩度與明度，按下「填入選取格」。請用 24 格完成一件有反覆節奏、彩度漸層、明度漸層與左右對稱的配色作品，同時保留加白低彩、加黑低彩與高彩純色的搭配。</p>
+          <p>點選任一格，再調整色相、彩度與明度，按下「填入選取格」。請用 32 格完成一件有反覆節奏、彩度漸層、明度漸層與左右對稱的配色作品，同時保留加白低彩、加黑低彩與高彩純色的搭配。</p>
           <div class="notice">構成挑戰：讓相近配色反覆出現至少 3 格；安排連續 4 格的彩度漸層與明度漸層；再讓至少一橫列出現 2 組左右對稱配色。符合所有條件後，即可破解第三道封印。</div>
         </div>
 
@@ -1028,6 +1028,11 @@
     const sameHueRounds = [0, 35, 140, 265];
     const mixedHueRound = [0, 25, 55, 140, 185, 220, 285];
 
+    // 第四關配色格子：8 欄 × 4 列，共 32 格（索引 = 列 × 8 + 欄）。
+    const L4_COLS = 8;
+    const L4_ROWS = 4;
+    const L4_CELLS = L4_COLS * L4_ROWS;
+
     const state = {
       screen:"home",
       l1Index:0,
@@ -1044,7 +1049,7 @@
       hue:210,
       sat:80,
       light:55,
-      fills:Array(24).fill(null),
+      fills:Array(L4_CELLS).fill(null),
       artName:"",
       isDemoWork:false,
       l4Passed:false,
@@ -1433,13 +1438,14 @@
 
     function getFourCellLines(colors){
       const lines=[];
-      for(let row=0;row<4;row++){
-        for(let col=0;col<=2;col++){
-          lines.push([0,1,2,3].map(offset=>colors[row*6+col+offset]));
+      // 橫向：每列連續 4 格（8 欄有 5 個起點）；直向：每欄由上到下 4 格。
+      for(let row=0;row<L4_ROWS;row++){
+        for(let col=0;col<=L4_COLS-4;col++){
+          lines.push([0,1,2,3].map(offset=>colors[row*L4_COLS+col+offset]));
         }
       }
-      for(let col=0;col<6;col++){
-        lines.push([0,1,2,3].map(row=>colors[row*6+col]));
+      for(let col=0;col<L4_COLS;col++){
+        lines.push([0,1,2,3].map(row=>colors[row*L4_COLS+col]));
       }
       return lines;
     }
@@ -1461,7 +1467,7 @@
 
     function evaluateLevel4(){
       const filledCount = state.fills.filter(Boolean).length;
-      const allFilled = filledCount >= 24;
+      const allFilled = filledCount >= L4_CELLS;
       const spatialColors = state.fills.map(color=>color ? parseHsl(color) : null);
       const colors = spatialColors.filter(Boolean);
 
@@ -1486,9 +1492,11 @@
       const hasLightGradient=fourCellLines.some(line=>isVisualGradient(line,"l"));
 
       let symmetryPairCount=0;
-      for(let row=0;row<4;row++){
-        const start=row*6;
-        const pairCount=[[0,5],[1,4],[2,3]].filter(([left,right])=>
+      // 左右對稱：同一橫列以中線為軸的鏡像位置（8 欄：第 1↔8、2↔7、3↔6、4↔5 欄）。
+      const mirrorPairs=Array.from({length:L4_COLS/2},(_,col)=>[col,L4_COLS-1-col]);
+      for(let row=0;row<L4_ROWS;row++){
+        const start=row*L4_COLS;
+        const pairCount=mirrorPairs.filter(([left,right])=>
           colorsAreSimilar(spatialColors[start+left],spatialColors[start+right])
         ).length;
         symmetryPairCount=Math.max(symmetryPairCount,pairCount);
@@ -1499,7 +1507,7 @@
       const hasName = nameLength >= 2;
 
       const missing=[];
-      if(!allFilled) missing.push("完成 24 格填色");
+      if(!allFilled) missing.push(`完成 ${L4_CELLS} 格填色`);
       if(whiteLowCount < 3) missing.push("加入 3 個低彩度（加白－明度高）");
       if(blackLowCount < 3) missing.push("加入 3 個低彩度（加黑－明度低）");
       if(pureHighHueCount < 4) missing.push("加入 4 個高彩度（純色－明度中）");
@@ -1553,7 +1561,7 @@
 
       const ev=evaluateLevel4();
       const items=[
-        [`24 格都要完成｜目前 ${ev.filledCount}/24`, ev.allFilled],
+        [`${L4_CELLS} 格都要完成｜目前 ${ev.filledCount}/${L4_CELLS}`, ev.allFilled],
         [`3 個低彩度（加白－明度高）｜目前 ${ev.whiteLowCount}/3`, ev.whiteLowCount >= 3],
         [`3 個低彩度（加黑－明度低）｜目前 ${ev.blackLowCount}/3`, ev.blackLowCount >= 3],
         [`4 個高彩度（純色－明度中）｜目前 ${ev.pureHighHueCount}/4`, ev.pureHighHueCount >= 4],
@@ -1578,7 +1586,7 @@
 
     function fillCell(){state.fills[state.selectedCell]=currentColor();renderLevel4()}
     function clearCell(){state.fills[state.selectedCell]=null;renderLevel4()}
-    function clearAll(){state.fills=Array(24).fill(null);state.selectedCell=0;state.isDemoWork=false;renderLevel4()}
+    function clearAll(){state.fills=Array(L4_CELLS).fill(null);state.selectedCell=0;state.isDemoWork=false;renderLevel4()}
 
     function autoDemo(type){
       const repeatPalette=[
@@ -1586,24 +1594,24 @@
         [30,28,78],[30,82,55],[30,28,30],
       ];
       const demoPatterns={
-        repeat:Array.from({length:24},(_,i)=>repeatPalette[i%repeatPalette.length]),
+        repeat:Array.from({length:L4_CELLS},(_,i)=>repeatPalette[i%repeatPalette.length]),
         gradient:[
-          [210,20,55],[210,40,55],[210,60,55],[210,80,55],[210,60,55],[210,40,55],
-          [25,80,25],[25,80,40],[25,80,55],[25,80,70],[25,80,55],[25,80,40],
-          [120,25,78],[120,75,55],[120,25,30],[285,25,78],[285,75,55],[285,25,30],
-          [350,80,50],[55,80,50],[190,80,50],[260,80,50],[190,80,50],[55,80,50],
+          [210,20,55],[210,40,55],[210,60,55],[210,80,55],[210,60,55],[210,40,55],[210,20,55],[210,40,55],
+          [25,80,25],[25,80,40],[25,80,55],[25,80,70],[25,80,55],[25,80,40],[25,80,25],[25,80,40],
+          [120,25,78],[120,75,55],[120,25,30],[120,75,55],[285,25,78],[285,75,55],[285,25,30],[285,75,55],
+          [350,80,50],[55,80,50],[190,80,50],[260,80,50],[190,80,50],[55,80,50],[350,80,50],[55,80,50],
         ],
         symmetry:[
-          [210,25,78],[210,80,55],[210,25,30],[210,25,30],[210,80,55],[210,25,78],
-          [30,25,78],[30,80,55],[30,25,30],[30,25,30],[30,80,55],[30,25,78],
-          [120,30,75],[120,75,52],[120,38,32],[120,38,32],[120,75,52],[120,30,75],
-          [285,30,75],[285,75,52],[285,38,32],[285,38,32],[285,75,52],[285,30,75],
+          [210,25,78],[210,80,55],[210,25,30],[210,55,55],[210,55,55],[210,25,30],[210,80,55],[210,25,78],
+          [30,25,78],[30,80,55],[30,25,30],[30,55,55],[30,55,55],[30,25,30],[30,80,55],[30,25,78],
+          [120,30,75],[120,75,52],[120,38,32],[120,55,55],[120,55,55],[120,38,32],[120,75,52],[120,30,75],
+          [285,30,75],[285,75,52],[285,38,32],[285,55,55],[285,55,55],[285,38,32],[285,75,52],[285,30,75],
         ],
         perfect:[
-          [210,20,55],[210,40,55],[210,60,55],[210,80,55],[210,40,55],[210,20,55],
-          [30,80,25],[30,80,40],[30,80,55],[30,80,70],[30,80,40],[30,80,25],
-          [120,30,78],[120,80,55],[120,30,30],[120,30,30],[120,80,55],[120,30,78],
-          [120,30,78],[285,80,55],[120,30,30],[120,30,30],[285,80,55],[120,30,78],
+          [210,20,55],[210,40,55],[210,60,55],[210,80,55],[210,80,55],[210,60,55],[210,40,55],[210,20,55],
+          [30,80,25],[30,80,40],[30,80,55],[30,80,70],[30,80,70],[30,80,55],[30,80,40],[30,80,25],
+          [120,30,78],[120,80,55],[120,30,30],[120,30,78],[120,30,78],[120,30,30],[120,80,55],[120,30,78],
+          [120,30,78],[285,80,55],[120,30,30],[285,80,55],[285,80,55],[120,30,30],[285,80,55],[120,30,78],
         ],
       };
       state.fills=demoPatterns[type].map(([h,s,l])=>hslColor(h,s,l));
@@ -1646,7 +1654,7 @@
       ctx.fillText(state.artName.trim()||"我的彩度能量格",600,86);
       ctx.fillStyle="#475569"; ctx.font="26px sans-serif";
       ctx.fillText("第三道封印|彩度：色彩能量站｜第四關作品",600,130);
-      const cols=6, cell=130, gap=10, startX=(1200-(cols*cell+(cols-1)*gap))/2, startY=190;
+      const cols=L4_COLS, cell=125, gap=10, startX=(1200-(cols*cell+(cols-1)*gap))/2, startY=190;
       state.fills.forEach((color,i)=>{
         const col=i%cols,row=Math.floor(i/cols),x=startX+col*(cell+gap),y=startY+row*(cell+gap);
         ctx.fillStyle=color||"hsl(0 0% 94%)";
@@ -1676,7 +1684,7 @@
       state.l3Round=0; state.l3Passed=false; generateWaveCards();
       state.reorderPick = { level2:null, level3:null };
       state.selectedCell=0; state.hue=210; state.sat=80; state.light=55;
-      state.fills=Array(24).fill(null); state.artName=""; state.isDemoWork=false; state.l4Passed=false;
+      state.fills=Array(L4_CELLS).fill(null); state.artName=""; state.isDemoWork=false; state.l4Passed=false;
       document.getElementById("checkLevel2Btn").onclick=checkLevel2;
       document.getElementById("checkLevel2Btn").textContent="檢查通關";
       document.getElementById("checkLevel3Btn").onclick=checkLevel3;

@@ -891,8 +891,7 @@
         state.l3Passed = n >= 3;
         state.l4Passed = n >= 4;
         if (n >= 4) {
-          // 已繳交的作品從雲端讀回後顯示（見 index03 的 loadSubmittedWork）；讀回前先隱藏下載鍵。
-          document.getElementById("downloadBtn").hidden = true;
+          // 已繳交的作品從雲端讀回後顯示（見 index03 的 loadSubmittedWork）。
           renderResult();
           showScreen("result");
           if (typeof loadSubmittedWork === "function") loadSubmittedWork();

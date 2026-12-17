@@ -972,30 +972,21 @@
         <h2 class="unified-title">第三道封印｜彩度<br>任務完成</h2>
         <p class="unified-message">
           你已完成彩度偵測、彩度排序、低高低彩度波，以及彩度格子創作。<br>
-          作品已成功繳交給老師，最後一把色彩鑰匙已解鎖！
+          最後一把色彩鑰匙已解鎖！
         </p>
         <div class="unified-stamp">第三道封印已解除</div>
-        <div id="submittedBanner" class="submitted-banner hidden">✓ 作品繳交成功！老師可以在後台看到你們的作品。</div>
+        <div id="submittedBanner" class="submitted-banner hidden">✓ 作品已成功繳交！</div>
         <div id="resultArtName" class="notice" style="background:white;color:var(--ink);font-size:20px;"></div>
         <div class="unified-submit-steps">
           <h3>本組已繳交的作品</h3>
           <div id="submittedGrid" class="submitted-grid" aria-label="已繳交的 32 格配色作品"></div>
           <div id="submittedMeta" class="submitted-meta">正在讀取已繳交的作品…</div>
-          <div class="upload-warning">作品已直接繳交到色彩學網站，不需要再上傳到 Classroom。「下載作品圖片」可自行保存，不影響通關。</div>
         </div>
 
         <div id="unlockBanner" class="unified-password-box">
           <div class="unified-password-label">恭喜獲得開鎖密碼</div>
           <div class="unified-password">Chroma</div>
           <div class="unified-note">「第三道封印｜彩度」解鎖成功，色彩三要素即將完整合流。</div>
-        </div>
-
-        <div class="button-row result-actions unified-actions">
-          <button class="btn outline" id="downloadBtn">下載作品圖片</button>
-
-
-          <button class="btn outline" id="backToArtBtn">回到作品修改</button>
-          <button class="btn outline" id="restartBtn">重新開始</button>
         </div>
       </section>
     </main>
@@ -1736,48 +1727,11 @@
         grid.replaceChildren(...work.cells.map(cell=>{ const span=document.createElement("span"); span.style.background=window.ColorLearning.chromaCellColor(cell); return span; }));
         const when=work.submittedAt ? new Date(work.submittedAt).toLocaleString("zh-TW",{hour12:false}) : "";
         meta.textContent=`${work.classId} 班 ${(work.seats||[]).map(n=>String(n).padStart(2,"0")).join("、")} 號${when?"｜繳交時間："+when:""}`;
-        document.getElementById("downloadBtn").hidden=false;
       }else if(window.ColorLearning?.isTeacherPreview()){
         grid.replaceChildren();
         meta.textContent="教師預覽：不會繳交作品。";
       }
       updateProgress();
-    }
-
-    function downloadArtwork(){
-      const canvas=document.createElement("canvas");
-      canvas.width=1200; canvas.height=960;
-      const ctx=canvas.getContext("2d");
-      if(!ctx) return;
-      ctx.fillStyle="#fff"; ctx.fillRect(0,0,canvas.width,canvas.height);
-      ctx.fillStyle="#0f172a"; ctx.font="bold 46px sans-serif"; ctx.textAlign="center";
-      const work=state.submittedWork;
-      const cells=work ? work.cells.map(cell=>window.ColorLearning.chromaCellColor(cell)) : state.fills;
-      const artTitle=(work ? work.title : state.artName.trim())||"我的彩度能量格";
-      ctx.fillText(artTitle,600,86);
-      ctx.fillStyle="#475569"; ctx.font="26px sans-serif";
-      ctx.fillText("第三道封印|彩度：色彩能量站｜第四關作品",600,130);
-      const cols=L4_COLS, cell=125, gap=10, startX=(1200-(cols*cell+(cols-1)*gap))/2, startY=190;
-      cells.forEach((color,i)=>{
-        const col=i%cols,row=Math.floor(i/cols),x=startX+col*(cell+gap),y=startY+row*(cell+gap);
-        ctx.fillStyle=color||"hsl(0 0% 94%)";
-        ctx.fillRect(x,y,cell,cell);
-        ctx.strokeStyle="#cbd5e1"; ctx.lineWidth=4; ctx.strokeRect(x,y,cell,cell);
-      });
-      ctx.fillStyle="#0f172a"; ctx.font="bold 34px sans-serif";
-      ctx.fillText("第三道封印|彩度 解鎖成功",600,810);
-      ctx.fillStyle="#facc15";
-      ctx.fillRect(390,835,420,58);
-      ctx.fillStyle="#0f172a";
-      ctx.font="bold 30px sans-serif";
-      ctx.fillText("開鎖密碼：Chroma",600,874);
-      ctx.fillStyle="#475569"; ctx.font="22px sans-serif";
-      ctx.fillText("彩度看的是鮮豔程度，不是亮暗。",600,920);
-      const link=document.createElement("a");
-      const safe=(artTitle||"彩度作品").replace(/[\\/:*?"<>|]/g,"_");
-      link.download=`${safe}.png`;
-      link.href=canvas.toDataURL("image/png");
-      link.click();
     }
 
     function resetAll(){
@@ -1814,11 +1768,6 @@
     document.getElementById("artName").oninput=e=>{state.artName=e.target.value;renderLevel4()};
     document.getElementById("finishBtn").onclick=finishLevel4;
     document.getElementById("submitWorkBtn").onclick=submitWork;
-    document.getElementById("downloadBtn").onclick=downloadArtwork;
-
-
-    document.getElementById("backToArtBtn").onclick=()=>{renderLevel4();showScreen("level4")};
-    document.getElementById("restartBtn").onclick=resetAll;
 
     function applyTeacherCheckpoint() {
       const params = new URLSearchParams(window.location.search);
